@@ -28,7 +28,7 @@ def _validate_int(name: str, value: int, minimum: int = 1) -> None:
     Args:
         name (str): Configuration field to report.
         value (int): Field value to check.
-        minimum (int, optional): Inclusive lower bound.
+        minimum (int): Inclusive lower bound.
 
     Raises:
         ValueError: If the value is not an integer or is below the minimum.
@@ -79,26 +79,12 @@ class DatasetSource:
 
     @property
     def name(self) -> str:
-        """The repository or directory basename used in evaluation reports."""
+        """The repository or directory basename used in evaluation reports.
+
+        Returns:
+            str: Name used in reports and saved runs.
+        """
         return Path(self.dataset).name
-
-
-def resolve_dataset(dataset: str, base: DatasetSource | None = None) -> DatasetSource:
-    """Resolve a dataset override without carrying counts or revisions across RealSR versions.
-
-    Args:
-        dataset (str): Hub ID or local dataset root.
-        base (DatasetSource | None): Training source to override. Omit for a new test source.
-
-    Returns:
-        DatasetSource: The requested split with the matching image dimensions.
-    """
-    if base is not None and dataset == base.dataset:
-        return base
-    same_size = {"ChangyuLiu/RealSRV1": True, "ChangyuLiu/RealSRV2": True, "ChangyuLiu/RealSRV3": False}
-    if dataset in same_size:
-        return DatasetSource(dataset, split=base.split if base else "test", same_size=same_size[dataset])
-    return replace(base, dataset=dataset, revision=None) if base else DatasetSource(dataset)
 
 
 @dataclass(frozen=True)
@@ -140,7 +126,11 @@ class ModelConfig:
 
     @property
     def architecture(self) -> dict[str, int]:
-        """Arguments used to construct the network, excluding initial weights."""
+        """Arguments used to construct the network, excluding initial weights.
+
+        Returns:
+            dict[str, int]: Constructor arguments for the network.
+        """
         values = asdict(self)
         del values["initial_weights"]
         return values
@@ -326,7 +316,11 @@ class Config:
 
     @property
     def name(self) -> str:
-        """Use the scale identifier shared by runs and released weights."""
+        """Use the scale identifier shared by runs and released weights.
+
+        Returns:
+            str: Name used in reports and saved runs.
+        """
         return f"realsr-rcan-x{self.model.upscale_factor}"
 
     def build_resume_settings(self) -> dict:
@@ -393,3 +387,21 @@ def load_config(path: Config | str | Path = "realsr-rcan-x4") -> Config:
         )
     except (KeyError, ValueError, TypeError) as error:
         raise ValueError(f"Invalid recipe {path}: {error}") from error
+
+
+def resolve_dataset(dataset: str, base: DatasetSource | None = None) -> DatasetSource:
+    """Resolve a dataset override without carrying counts or revisions across RealSR versions.
+
+    Args:
+        dataset (str): Hub ID or local dataset root.
+        base (DatasetSource | None): Training source to override. Omit for a new test source.
+
+    Returns:
+        DatasetSource: The requested split with the matching image dimensions.
+    """
+    if base is not None and dataset == base.dataset:
+        return base
+    same_size = {"ChangyuLiu/RealSRV1": True, "ChangyuLiu/RealSRV2": True, "ChangyuLiu/RealSRV3": False}
+    if dataset in same_size:
+        return DatasetSource(dataset, split=base.split if base else "test", same_size=same_size[dataset])
+    return replace(base, dataset=dataset, revision=None) if base else DatasetSource(dataset)

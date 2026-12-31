@@ -26,7 +26,7 @@ _KERNEL_STRIP_PIXELS = 256 * 1024
 class _ChannelAttention(nn.Module):
     """Reweight channels using pooled image features."""
 
-    def __init__(self, channels: int, reduction: int):
+    def __init__(self, channels: int, reduction: int) -> None:
         """Build the bottleneck used to predict one weight per channel.
 
         Args:
@@ -36,7 +36,11 @@ class _ChannelAttention(nn.Module):
         super().__init__()
         hidden = channels // reduction
         self.channel_attention_layer = nn.Sequential(
-            nn.AdaptiveAvgPool2d(1), nn.Conv2d(channels, hidden, 1), nn.ReLU(inplace=True), nn.Conv2d(hidden, channels, 1), nn.Sigmoid()
+            nn.AdaptiveAvgPool2d(1),
+            nn.Conv2d(channels, hidden, 1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(hidden, channels, 1),
+            nn.Sigmoid(),
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -54,7 +58,7 @@ class _ChannelAttention(nn.Module):
 class _ResidualChannelAttentionBlock(nn.Module):
     """Apply channel attention to a two-convolution residual."""
 
-    def __init__(self, channels: int, reduction: int):
+    def __init__(self, channels: int, reduction: int) -> None:
         """Build two convolutions followed by channel attention.
 
         Args:
@@ -84,7 +88,7 @@ class _ResidualChannelAttentionBlock(nn.Module):
 class _ResidualGroup(nn.Module):
     """Stack residual attention blocks behind a group skip connection."""
 
-    def __init__(self, channels: int, reduction: int, num_rcab: int):
+    def __init__(self, channels: int, reduction: int, num_rcab: int) -> None:
         """Stack the residual blocks and a final fusion convolution.
 
         Args:
@@ -94,7 +98,8 @@ class _ResidualGroup(nn.Module):
         """
         super().__init__()
         self.residual_group = nn.Sequential(
-            *(_ResidualChannelAttentionBlock(channels, reduction) for _ in range(num_rcab)), nn.Conv2d(channels, channels, 3, padding=1)
+            *(_ResidualChannelAttentionBlock(channels, reduction) for _ in range(num_rcab)),
+            nn.Conv2d(channels, channels, 3, padding=1),
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -112,11 +117,11 @@ class _ResidualGroup(nn.Module):
 class _GaussianBlur(nn.Module):
     """Filter RGB channels independently with the fixed binomial kernel."""
 
-    def __init__(self, *, expand: bool = False):
+    def __init__(self, *, expand: bool = False) -> None:
         """Initialize the fixed binomial filter.
 
         Args:
-            expand (bool, optional): Insert zeros and use fourfold gain to double the spatial resolution.
+            expand (bool): Insert zeros and use fourfold gain to double the spatial resolution.
         """
         super().__init__()
         self.expand = expand
@@ -145,7 +150,7 @@ class _GaussianBlur(nn.Module):
 class _LaplacianReconstruction(nn.Module):
     """Expand a coarse image and add the finer Laplacian band."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Create the synthesis filter."""
         super().__init__()
         self.gaussian_blur_up = _GaussianBlur(expand=True)
@@ -166,7 +171,7 @@ class _LaplacianReconstruction(nn.Module):
 class _LaplacianPyramid(nn.Module):
     """Decompose one image into two detail bands and a low-pass base."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Create the analysis and synthesis filters."""
         super().__init__()
         self.gaussian_blur = _GaussianBlur()
@@ -190,7 +195,7 @@ class _LaplacianPyramid(nn.Module):
 class _ApplyPerPixelKernels(nn.Module):
     """Predict and apply a separate 5x5 RGB kernel at every spatial location."""
 
-    def __init__(self, channels: int, hidden_channels: int):
+    def __init__(self, channels: int, hidden_channels: int) -> None:
         """Build three linear convolutions that predict the interleaved RGB kernels.
 
         Args:
@@ -233,19 +238,23 @@ class _ApplyPerPixelKernels(nn.Module):
 class RealSRRCAN(nn.Module):
     """Reconstruct RGB images with an RCAN trunk and a three-level kernel prediction network."""
 
-    def __init__(self, in_channels: int = 3, channels: int = 64, reduction: int = 16, num_rg: int = 10, num_rcab: int = 20, upscale_factor: int = 4):
+    def __init__(
+        self, in_channels: int = 3, channels: int = 64, reduction: int = 16, num_rg: int = 10, num_rcab: int = 20, upscale_factor: int = 4
+    ) -> None:
         """Build a model compatible with the original RealSR-RCAN weights.
 
         Args:
-            in_channels (int, optional): Number of input channels. The learned kernels require RGB.
-            channels (int, optional): Trunk width, divisible by 16.
-            reduction (int, optional): Channel attention reduction factor.
-            num_rg (int, optional): Number of residual groups.
-            num_rcab (int, optional): Number of attention blocks in each group.
-            upscale_factor (int, optional): Magnification of the input image, independent of the pyramid depth.
+            in_channels (int): Number of input channels. The learned kernels require RGB.
+            channels (int): Trunk width, divisible by 16.
+            reduction (int): Channel attention reduction factor.
+            num_rg (int): Number of residual groups.
+            num_rcab (int): Number of attention blocks in each group.
+            upscale_factor (int): Magnification of the input image, independent of the pyramid depth.
         """
         super().__init__()
-        self.architecture = ModelConfig(in_channels, channels, reduction, num_rg, num_rcab, upscale_factor).architecture
+        self.architecture = ModelConfig(
+            in_channels, channels, reduction, num_rg=num_rg, num_rcab=num_rcab, upscale_factor=upscale_factor
+        ).architecture
         self.upscale_factor = upscale_factor
         self.conv1 = nn.Conv2d(in_channels, channels // 16, 3, padding=1)
         self.trunk = nn.Sequential(*(_ResidualGroup(channels, reduction, num_rcab) for _ in range(num_rg)))
@@ -261,7 +270,7 @@ class RealSRRCAN(nn.Module):
 
         Args:
             x (torch.Tensor): Floating-point low-resolution images with values in [0, 1].
-            same_size (bool, optional): Skip enlargement for V1 inputs already registered at HR resolution.
+            same_size (bool): Skip enlargement for V1 inputs already registered at HR resolution.
 
         Returns:
             torch.Tensor: RGB predictions in [0, 1] at input size for V1 or at the model's usual scale.

@@ -30,7 +30,7 @@ from realsr.utils.files import RELEASE_URL, download_weights
 pytestmark = pytest.mark.skipif(os.getenv("REALSR_RELEASE_TESTS") != "1", reason="Set REALSR_RELEASE_TESTS=1 to check public weights and data")
 
 
-def test_release_manifest_matches_package():
+def test_release_manifest_matches_package() -> None:
     """Verify that the public checksum list matches the one used by the installed CLI."""
     with urlopen(f"{RELEASE_URL}/SHA256SUMS", timeout=60) as response:
         assert response.read() == files("realsr").joinpath("SHA256SUMS").read_bytes()
@@ -44,7 +44,7 @@ def test_release_manifest_matches_package():
         (4, [0.373203323, 0.454134717, 0.485955684], [0.05407570, 0.88387251, 0.55902445]),
     ],
 )
-def test_released_weights(scale, means, pixel):
+def test_released_weights(scale: int, means: list[float], pixel: list[float]) -> None:
     """Check each release against the unmodified f91d0a2 CPU model's predictions.
 
     Args:
@@ -70,7 +70,7 @@ def test_released_weights(scale, means, pixel):
 
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
-def test_real_capture_pairs(scale):
+def test_real_capture_pairs(scale: int) -> None:
     """Check the image count and shape of a sample from each camera.
 
     Args:
@@ -88,7 +88,7 @@ def test_real_capture_pairs(scale):
 
 
 @pytest.mark.parametrize("scale,canon,nikon", [(2, 71, 82), (3, 102, 102), (4, 71, 77)])
-def test_real_training_shard(scale, canon, nikon):
+def test_real_training_shard(scale: int, canon: int, nikon: int) -> None:
     """Verify the hosted split, paired Image columns, camera counts and registered crops.
 
     Args:
@@ -104,7 +104,12 @@ def test_real_training_shard(scale, canon, nikon):
     assert list(dataset.metadata["sha256"]) == [filename]
     path = hf_hub_download(source.dataset, filename, repo_type="dataset", revision=source.revision)
     assert Features.from_arrow_schema(pq.read_schema(path)) == Features(
-        filename=Value("string"), scale=Value("int16"), degradation=Value("string"), camera=Value("string"), lr=Image(), gt=Image()
+        filename=Value("string"),
+        scale=Value("int16"),
+        degradation=Value("string"),
+        camera=Value("string"),
+        lr=Image(),
+        gt=Image(),
     )
     cameras = pq.read_table(path, columns=["camera"])["camera"].to_pylist()
     assert Counter(cameras) == {"Canon": canon, "Nikon": nikon}

@@ -21,7 +21,7 @@ import torch
 from realsr.utils.image import bgr_to_tensor, rgb_to_y, save_image, tensor_to_bgr
 
 
-def test_rgb_to_y_range_and_layout():
+def test_rgb_to_y_range_and_layout() -> None:
     """Keep the video-range endpoints and RGB channel order without rounding luminance."""
     colors = torch.cat((torch.zeros(1, 3), torch.ones(1, 3), torch.eye(3)))[:, :, None, None]
     expected = torch.tensor([16, 235, 81.481, 144.553, 40.966])[:, None, None, None] / 255
@@ -31,7 +31,7 @@ def test_rgb_to_y_range_and_layout():
             rgb_to_y(invalid)
 
 
-def test_bgr_file_and_array_round_trip(tmp_path):
+def test_bgr_file_and_array_round_trip(tmp_path: Path) -> None:
     """Keep RGB model inputs and OpenCV BGR outputs consistent.
 
     Args:
@@ -47,7 +47,7 @@ def test_bgr_file_and_array_round_trip(tmp_path):
 
 
 @pytest.mark.parametrize("image", [np.zeros((5, 7), np.uint8), np.zeros((5, 7, 3), np.float32)])
-def test_reject_invalid_bgr_arrays(image):
+def test_reject_invalid_bgr_arrays(image: np.ndarray) -> None:
     """Reject grayscale and floating point inputs before inference.
 
     Args:

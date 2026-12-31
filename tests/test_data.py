@@ -20,11 +20,11 @@ import pytest
 import torch
 from conftest import make_image_pair, write_shard
 
-from realsr.config import DatasetSource, load_config
+from realsr.config import Config, DatasetSource, load_config
 from realsr.data.dataset import PairedImageDataset, TrainingDataset, build_training_data
 
 
-def test_real_capture_shard_selection(monkeypatch, tmp_path):
+def test_real_capture_shard_selection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Request only the pinned scale and avoid reading unrelated training or test scales.
 
     Args:
@@ -36,13 +36,13 @@ def test_real_capture_shard_selection(monkeypatch, tmp_path):
     write_shard(tmp_path, [make_image_pair(scale=3)], "test-x3.parquet")
     write_shard(tmp_path, [{"invalid": True}], "test-x4.parquet")
 
-    def snapshot(dataset, *, repo_type, revision, allow_patterns):
+    def snapshot(dataset: str, *, repo_type: str, revision: str | None, allow_patterns: list[str]) -> str:
         """Check remote access before returning the local mock snapshot.
 
         Args:
             dataset (str): Requested Hub repository ID.
             repo_type (str): Type of Hub repository.
-            revision (str): Snapshot commit pinned by the recipe.
+            revision (str | None): Snapshot commit pinned by the recipe.
             allow_patterns (list[str]): File patterns requested by the loader.
 
         Returns:
@@ -63,7 +63,7 @@ def test_real_capture_shard_selection(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
-def test_hub_training_pairs_keep_registered_pixels(tmp_path, monkeypatch, scale):
+def test_hub_training_pairs_keep_registered_pixels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scale: int) -> None:
     """Load just the selected V1 shard with the same row schema as the V3 benchmark.
 
     Args:
@@ -79,13 +79,13 @@ def test_hub_training_pairs_keep_registered_pixels(tmp_path, monkeypatch, scale)
     write_shard(tmp_path, rows, f"train-x{scale}.parquet")
     write_shard(tmp_path, [{"invalid": True}], f"test-x{scale}.parquet")
 
-    def snapshot(dataset, *, repo_type, revision, allow_patterns):
+    def snapshot(dataset: str, *, repo_type: str, revision: str | None, allow_patterns: list[str]) -> str:
         """Check the pinned training request and return the mock snapshot.
 
         Args:
             dataset (str): Requested Hub repository.
             repo_type (str): Type of Hub resource.
-            revision (str): Pinned snapshot.
+            revision (str | None): Pinned snapshot.
             allow_patterns (list[str]): Files allowed in this request.
 
         Returns:
@@ -110,7 +110,7 @@ def test_hub_training_pairs_keep_registered_pixels(tmp_path, monkeypatch, scale)
         TrainingDataset(cfg)
 
 
-def test_mixed_scale_numbered_shards(tmp_path):
+def test_mixed_scale_numbered_shards(tmp_path: Path) -> None:
     """Select rows across shards and correctly map nonconsecutive row indices.
 
     Args:
@@ -138,7 +138,7 @@ def test_mixed_scale_numbered_shards(tmp_path):
         ({"lr": "elsewhere.png"}, "embedded lr"),
     ],
 )
-def test_reject_invalid_shard(tmp_path, update, error):
+def test_reject_invalid_shard(tmp_path: Path, update: dict, error: str) -> None:
     """Reject inconsistent metadata before inference and saving.
 
     Args:
@@ -151,7 +151,7 @@ def test_reject_invalid_shard(tmp_path, update, error):
         PairedImageDataset(DatasetSource(str(tmp_path)), 2)
 
 
-def test_duplicate_and_invalid_target(tmp_path):
+def test_duplicate_and_invalid_target(tmp_path: Path) -> None:
     """Reject duplicate targets across case-insensitive filesystems and misaligned images.
 
     Args:
@@ -167,7 +167,7 @@ def test_duplicate_and_invalid_target(tmp_path):
 
 
 @pytest.mark.parametrize("camera", ["", "Nikon"])
-def test_local_pair_by_name(tmp_path, camera):
+def test_local_pair_by_name(tmp_path: Path, camera: str) -> None:
     """Match filenames even if source and target were created in opposite orders.
 
     Args:
@@ -192,7 +192,7 @@ def test_local_pair_by_name(tmp_path, camera):
 
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
-def test_paper_pairs_keep_the_registered_grid(tmp_path, scale):
+def test_paper_pairs_keep_the_registered_grid(tmp_path: Path, scale: int) -> None:
     """Match the original archive by camera, split and scale, keeping equal-sized crops.
 
     Args:
@@ -229,7 +229,7 @@ def test_paper_pairs_keep_the_registered_grid(tmp_path, scale):
         TrainingDataset(cfg)
 
 
-def test_augmentation_preserves_correspondence(sample_config):
+def test_augmentation_preserves_correspondence(sample_config: Config) -> None:
     """Use a single spatial transform per real pair and reproduce it independently of read order.
 
     Args:
@@ -246,7 +246,7 @@ def test_augmentation_preserves_correspondence(sample_config):
         assert torch.equal(pair["gt"], first["gt"]) == (epoch == 0)
 
 
-def test_partitions_and_training_overlap(sample_config):
+def test_partitions_and_training_overlap(sample_config: Config) -> None:
     """Partition validation without duplicates and detect reused images across splits.
 
     Args:

@@ -179,15 +179,14 @@ to select checkpoints are validation results.
 
 ### Pretrained model comparison
 
-We evaluated the [v1.0.0 models](https://github.com/Lornatang/realsr/releases/tag/v1.0.0), the
-[authors' LP-KPN checkpoints](https://github.com/csjcai/RealSR/tree/f8c724ad8363b6f51c1ccfe8ccd9a08f9c845e7c/Test/Models)
-and bicubic interpolation on the same 100 RealSR V3 test pairs per scale, 50 Canon and 50 Nikon.
+The project benchmark compares the [v1.0.0 models](https://github.com/Lornatang/realsr/releases/tag/v1.0.0),
+LP-KPN and bicubic interpolation on the same 100 RealSR V3 test pairs per scale, 50 Canon and 50 Nikon.
 Each table reports the mean per-image PSNR (dB) and SSIM on unrounded BT.601 Y. The recipes
 select models by mean PSNR.
 
-RealSR-RCAN takes LR RGB images directly. The authors [designed their Caffe models for V2](https://github.com/csjcai/RealSR/issues/8#issuecomment-532906445),
-where inputs and targets have the same dimensions. To run LP-KPN on V3, we converted LR images
-to Y and enlarged them with PyTorch bicubic interpolation (`align_corners=False`, `antialias=True`).
+RealSR-RCAN takes LR RGB images directly. LP-KPN expects input on the target grid.
+For V3, the benchmark converts LR images to Y and enlarges them with PyTorch bicubic interpolation
+(`align_corners=False`, `antialias=True`).
 The bicubic column scores this input before LP-KPN. For dimensions not divisible by four, LP-KPN
 replicates the right and bottom edges and discards the padding after reconstruction. These scores
 measure the V3 adaptation and depend on the chosen interpolation.
@@ -243,12 +242,9 @@ crop comparison after the integration tests.
 
 ### Historical results
 
-The [previous README](https://github.com/Lornatang/realsr/blob/f91d0a2/README.md) reported the following
-project values in parentheses. The other values in that table came from the RCAN row of
-[Table 3 of the ICCV paper](https://csjcai.github.io/papers/RealSR.pdf#page=7). The paper evaluated
-LP-KPN separately on V1. The [authors' project](https://github.com/csjcai/RealSR#dataset) also reports
-separate V2 and V3 results. The [previous preparation script](https://github.com/Lornatang/realsr/blob/f91d0a2/scripts/run.py)
-cropped Nikon images to 228 × 228 HR patches. The exact inputs used for the old project scores are unverified.
+The [earlier project benchmark](https://github.com/Lornatang/realsr/blob/f91d0a2/README.md)
+used a different evaluation pipeline. The [preparation script](https://github.com/Lornatang/realsr/blob/f91d0a2/scripts/run.py)
+cropped Nikon images to 228 × 228 HR patches. The exact inputs used for the historical scores are unverified.
 
 | Scale | Reported PSNR (dB) | Reported SSIM |
 | --- | ---: | ---: |

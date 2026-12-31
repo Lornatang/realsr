@@ -17,11 +17,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from realsr.config import DatasetSource, EvaluationConfig, ModelConfig, load_config
+from realsr.config import Config, DatasetSource, EvaluationConfig, ModelConfig, load_config
 
 
 @pytest.mark.parametrize("scale,count", [(2, 153), (3, 204), (4, 148)])
-def test_scale_recipes(scale, count):
+def test_scale_recipes(scale: int, count: int) -> None:
     """Train on the paper's RealSR pairs and keep the pinned V3 benchmark.
 
     Args:
@@ -43,12 +43,12 @@ def test_scale_recipes(scale, count):
     assert cfg.loss.pixel == 1.0
     (benchmark,) = cfg.evaluation.benchmarks
     assert benchmark.revision is not None and len(benchmark.revision) == 40
-    assert benchmark == DatasetSource("ChangyuLiu/RealSRV3", "test", benchmark.revision, "real_capture", 100)
+    assert benchmark == DatasetSource("ChangyuLiu/RealSRV3", "test", benchmark.revision, degradation="real_capture", expected_count=100)
     assert cfg.evaluation.selection_metric == "psnr" and cfg.evaluation.y_only
     assert load_config(cfg) is cfg
 
 
-def test_recipe_round_trip(tmp_path, sample_config):
+def test_recipe_round_trip(tmp_path: Path, sample_config: Config) -> None:
     """Read all YAML sections, rejecting stale fields and unknown keys.
 
     Args:
@@ -94,7 +94,7 @@ def test_recipe_round_trip(tmp_path, sample_config):
         ("evaluation", "benchmarks", (DatasetSource("x/A"), DatasetSource("a"))),
     ],
 )
-def test_invalid_recipe(section, field, value):
+def test_invalid_recipe(section: str, field: str, value: object) -> None:
     """Reject invalid values before loading weights or data.
 
     Args:
@@ -108,7 +108,7 @@ def test_invalid_recipe(section, field, value):
 
 
 @pytest.mark.parametrize("scale,patch_size", [(2, 9), (3, 100), (4, 98)])
-def test_patch_size_must_be_divisible_by_scale(scale, patch_size):
+def test_patch_size_must_be_divisible_by_scale(scale: int, patch_size: int) -> None:
     """Require HR crops whose LR size maps exactly to the target patch.
 
     Args:
@@ -121,7 +121,7 @@ def test_patch_size_must_be_divisible_by_scale(scale, patch_size):
         replace(registered, data=replace(registered.data, train=replace(registered.data.train, same_size=False)))
 
 
-def test_registered_grid_is_part_of_resume_settings(sample_config):
+def test_registered_grid_is_part_of_resume_settings(sample_config: Config) -> None:
     """Reject changes to the input grid while preserving old scaled-pair checkpoint settings.
 
     Args:
@@ -135,7 +135,7 @@ def test_registered_grid_is_part_of_resume_settings(sample_config):
         replace(source, same_size="false")
 
 
-def test_resume_settings(sample_config):
+def test_resume_settings(sample_config: Config) -> None:
     """Allow only operational changes and a new epoch target.
 
     Args:
@@ -143,7 +143,10 @@ def test_resume_settings(sample_config):
     """
     cfg = sample_config
     other = replace(
-        cfg, train=replace(cfg.train, epochs=3, log_interval=4), data=replace(cfg.data, workers=1), model=replace(cfg.model, initial_weights="x.pt")
+        cfg,
+        train=replace(cfg.train, epochs=3, log_interval=4),
+        data=replace(cfg.data, workers=1),
+        model=replace(cfg.model, initial_weights="x.pt"),
     )
     assert cfg.build_resume_settings() == other.build_resume_settings()
     assert cfg.build_resume_settings() != replace(cfg, optimizer=replace(cfg.optimizer, lr=1e-3)).build_resume_settings()

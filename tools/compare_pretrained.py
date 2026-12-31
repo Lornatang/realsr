@@ -49,17 +49,30 @@ def get_opts() -> argparse.Namespace:
         argparse.Namespace: Scale, scoring protocol and destination for per-image scores.
     """
     parser = argparse.ArgumentParser(description="Compare RealSR-RCAN, LP-KPN and bicubic interpolation on RealSR V3")
-    parser.add_argument("--scale", type=int, choices=SUPPORTED_SCALES, help="Compare one scale (default: all three)")
-    parser.add_argument("--full-image", action="store_true", help="Evaluate entire images instead of center crops")
-    parser.add_argument("--output", type=Path, help="Directory for per-image CSV scores")
+    parser.add_argument(
+        "--scale",
+        type=int,
+        choices=SUPPORTED_SCALES,
+        help="Compare one scale (default: all three)",
+    )
+    parser.add_argument(
+        "--full-image",
+        action="store_true",
+        help="Evaluate full images. Defaults to center crops.",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="Directory for per-image CSV scores. Defaults to the results directory for the selected mode.",
+    )
     return parser.parse_args()
 
 
 def _fetch(path: str) -> bytes:
-    """Read a pinned file from the authors' quantitative model release.
+    """Read a pinned LP-KPN benchmark file and verify its digest.
 
     Args:
-        path (str): File relative to the upstream Test directory.
+        path (str): File relative to the benchmark directory.
 
     Returns:
         bytes: The verified graph or weights.
@@ -89,7 +102,7 @@ def _load_lp_kpn(scale: int) -> _Weights:
     """
     if not hasattr(cv2.dnn, "readNetFromCaffe"):
         raise RuntimeError("The Caffe importer requires OpenCV 4. See docs/experiments.md for the isolated comparison command.")
-    # Stock Caffe parsers do not know the authors' custom layer options. Their operations are implemented below.
+    # The PyTorch implementation below handles custom layers outside the Caffe parser.
     graph = re.sub(rb"(dtow|laplacianpyramid)_param\s*\{[^}]*\}", b"", _fetch("LP-KPN.prototxt"))
     binary = _fetch(f"Models/{scale}/LP-KPN.caffemodel")
     net = cv2.dnn.readNetFromCaffe(np.frombuffer(graph, np.uint8), np.frombuffer(binary, np.uint8))
@@ -181,8 +194,8 @@ def compare(scale: int, output: Path, *, full_image: bool = False, indices: slic
     Args:
         scale (int): Magnification of the paired images and models.
         output (Path): Directory for the CSV file at this scale.
-        full_image (bool, optional): Use the evaluator's border on full frames. The default scores central 144 × 144 regions.
-        indices (slice, optional): Select disjoint image indices for benchmark workers.
+        full_image (bool): Use the evaluator's border on full frames. The default scores central 144 × 144 regions.
+        indices (slice): Select disjoint image indices for benchmark workers.
     """
     name = f"realsr-rcan-x{scale}"
     pairs = PairedImageDataset(load_config(name).evaluation.benchmarks[0], scale)

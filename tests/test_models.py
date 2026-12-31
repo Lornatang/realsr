@@ -11,6 +11,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
+from collections.abc import Callable
+
 import pytest
 import torch
 from torch.nn import functional as F
@@ -20,11 +22,11 @@ from realsr.models.networks import RealSRRCAN, _ApplyPerPixelKernels, realsr_rca
 
 @pytest.mark.parametrize("factory,scale", [(realsr_rcan_x2, 2), (realsr_rcan_x3, 3), (realsr_rcan_x4, 4)])
 @pytest.mark.parametrize("shape", [(1, 1), (5, 7), (8, 12)])
-def test_spatial_extent_and_gradients(factory, scale, shape):
+def test_spatial_extent_and_gradients(factory: Callable[..., torch.nn.Module], scale: int, shape: tuple[int, int]) -> None:
     """Exercise padding, exact output size and differentiation through all three branches.
 
     Args:
-        factory (Callable): Constructor for the selected magnification.
+        factory (Callable[..., torch.nn.Module]): Constructor for the selected magnification.
         scale (int): Expected output size multiplier.
         shape (tuple[int, int]): Input height and width.
     """
@@ -43,7 +45,7 @@ def test_spatial_extent_and_gradients(factory, scale, shape):
 
 
 @pytest.mark.parametrize("shape", [(1, 3, 3), (2, 7, 11)])
-def test_kernel_order_and_padding(shape):
+def test_kernel_order_and_padding(shape: tuple[int, int, int]) -> None:
     """Compare the window view to a separate im2col implementation with interleaved RGB weights.
 
     Args:
@@ -61,7 +63,7 @@ def test_kernel_order_and_padding(shape):
 
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
-def test_registered_input_skips_upsampling(scale):
+def test_registered_input_skips_upsampling(scale: int) -> None:
     """Run an already aligned input through the same kernels without a second enlargement.
 
     Args:
@@ -76,7 +78,7 @@ def test_registered_input_skips_upsampling(scale):
     assert aligned.grad is not None and torch.isfinite(aligned.grad).all()
 
 
-def test_pyramid_round_trip():
+def test_pyramid_round_trip() -> None:
     """Verify that the two detail bands recover the original when added to the expanded base."""
     model = RealSRRCAN(channels=16, num_rg=1, num_rcab=1)
     x = torch.rand(2, 3, 16, 20)
@@ -86,7 +88,7 @@ def test_pyramid_round_trip():
     torch.testing.assert_close(up(fine, up(middle, coarse)), x, rtol=0, atol=1e-7)
 
 
-def test_inference_stripes_match_full_kernel_prediction(monkeypatch):
+def test_inference_stripes_match_full_kernel_prediction(monkeypatch: pytest.MonkeyPatch) -> None:
     """Check boundary context when the three kernel predictors span several strips.
 
     Args:
@@ -104,7 +106,7 @@ def test_inference_stripes_match_full_kernel_prediction(monkeypatch):
     torch.testing.assert_close(actual, expected)
 
 
-def test_lp_kpn_identity_filters_preserve_odd_extents():
+def test_lp_kpn_identity_filters_preserve_odd_extents() -> None:
     """Check the comparison model's padding, pyramid and channel order with unit impulse kernels."""
     from tools.compare_pretrained import _lp_kpn
 
@@ -120,7 +122,7 @@ def test_lp_kpn_identity_filters_preserve_odd_extents():
 
 
 @pytest.mark.parametrize("x", [torch.zeros(1, 3, 2), torch.zeros(1, 1, 1, 1), torch.zeros(1, 3, 0, 4), torch.zeros(1, 3, 4, 4, dtype=torch.uint8)])
-def test_invalid_image(x):
+def test_invalid_image(x: torch.Tensor) -> None:
     """Reject invalid RGB model inputs with a single clear error.
 
     Args:

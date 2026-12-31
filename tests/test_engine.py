@@ -28,7 +28,7 @@ from conftest import make_image_pair, write_shard
 
 from realsr import Predictor, evaluate, train
 from realsr.cli import main
-from realsr.config import DatasetSource
+from realsr.config import Config, DatasetSource
 from realsr.data.dataset import build_training_data
 from realsr.engine.runtime import TrainingContext
 from realsr.engine.trainer import Trainer
@@ -39,7 +39,7 @@ CPU = torch.device("cpu")
 
 
 @pytest.mark.parametrize("workers", [0, 1])
-def test_resume_reproduces_continuous_training(sample_config, tmp_path, workers):
+def test_resume_reproduces_continuous_training(sample_config: Config, tmp_path: Path, workers: int) -> None:
     """Compare all tensors, RNG streams, optimizer state, counters, history and exported weights.
 
     Args:
@@ -68,7 +68,7 @@ def test_resume_reproduces_continuous_training(sample_config, tmp_path, workers)
     assert set(actual["states"]) == {"optimizer", "model", "ema", "scheduler", "scaler"}
 
 
-def test_bad_resume_preserves_output(sample_config, tmp_path):
+def test_bad_resume_preserves_output(sample_config: Config, tmp_path: Path) -> None:
     """Reject invalid targets, conflicting options, changed data or broken state before writing anything.
 
     Args:
@@ -82,8 +82,12 @@ def test_bad_resume_preserves_output(sample_config, tmp_path):
     Path(run, "best.pt").unlink()
     Path(run, "metrics.csv").write_bytes(b"unchanged")
 
-    def contents():
-        """Capture every existing artifact."""
+    def contents() -> dict[Path, bytes]:
+        """Capture every existing artifact.
+
+        Returns:
+            dict[Path, bytes]: Existing run files and their bytes.
+        """
         return {f: f.read_bytes() for f in run.rglob("*") if f.is_file()}
 
     before = contents()
@@ -121,7 +125,7 @@ def test_bad_resume_preserves_output(sample_config, tmp_path):
 
 
 @pytest.mark.parametrize("ema", [None, 0.5])
-def test_initial_weights_start_new_run(sample_config, tmp_path, ema):
+def test_initial_weights_start_new_run(sample_config: Config, tmp_path: Path, ema: float | None) -> None:
     """Start with fresh counters and export the exact validation network.
 
     Args:
@@ -142,7 +146,7 @@ def test_initial_weights_start_new_run(sample_config, tmp_path, ema):
         train(cfg, device="cpu", output=tmp_path, initial_weights=Path(first, "last.pt"))
 
 
-def test_paper_training_and_scaled_evaluation(sample_config, tmp_path):
+def test_paper_training_and_scaled_evaluation(sample_config: Config, tmp_path: Path) -> None:
     """Train on registered V1 inputs and evaluate the export on both image grids.
 
     Args:
@@ -174,7 +178,7 @@ def test_paper_training_and_scaled_evaluation(sample_config, tmp_path):
     assert cv2.imread(str(Path(output, root.name, "Canon_001.png"))).shape == (23, 29, 3)
 
 
-def test_training_overfits_fixed_patch(sample_config):
+def test_training_overfits_fixed_patch(sample_config: Config) -> None:
     """Check RGB L1, gradient updates and learning rate decay against one synthetic pair.
 
     Args:
@@ -196,7 +200,7 @@ def test_training_overfits_fixed_patch(sample_config):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA")
-def test_cuda_amp_training(sample_config, tmp_path):
+def test_cuda_amp_training(sample_config: Config, tmp_path: Path) -> None:
     """Validate fused Adam, scaler and EMA under overflow, then score a CUDA export.
 
     Args:
@@ -219,7 +223,7 @@ def test_cuda_amp_training(sample_config, tmp_path):
     assert evaluate(sample_config, weights=Path(run, "model.pt"), device="cuda")["mean"]["psnr"] == pytest.approx(state["rows"][-1]["psnr"], abs=1e-5)
 
 
-def _distributed_worker(rank, cfg, root, device):
+def _distributed_worker(rank: int, cfg: Config, root: Path, device: str) -> None:
     """Run the same resume boundary on both Gloo processes with a local rendezvous.
 
     Args:
@@ -241,7 +245,7 @@ def _distributed_worker(rank, cfg, root, device):
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(torch.cuda.device_count() < 2, reason="Requires two GPUs"))])
 @pytest.mark.skipif(not dist.is_gloo_available(), reason="Requires Gloo")
-def test_distributed_training_restores_both_ranks(sample_config, tmp_path, device):
+def test_distributed_training_restores_both_ranks(sample_config: Config, tmp_path: Path, device: str) -> None:
     """Exercise distributed training and the empty validation partition on rank one.
 
     Args:
@@ -260,7 +264,7 @@ def test_distributed_training_restores_both_ranks(sample_config, tmp_path, devic
     assert evaluate(sample_config, Path(run, "model.pt"), device)["mean"]["psnr"] == pytest.approx(state["progress"]["psnr"], abs=tolerance)
 
 
-def _assert_identical(actual, expected):
+def _assert_identical(actual: object, expected: object) -> None:
     """Compare every nested value, including RNG metadata, strings and tensor storage.
 
     Args:
@@ -281,7 +285,7 @@ def _assert_identical(actual, expected):
         assert actual == expected
 
 
-def test_cli_import_does_not_load_torch():
+def test_cli_import_does_not_load_torch() -> None:
     """Basic help and downloads should work without the training stack."""
     subprocess.run(
         [
@@ -293,13 +297,13 @@ def test_cli_import_does_not_load_torch():
     )
 
 
-def test_cli_runs_training_evaluation_and_prediction(tmp_path, sample_config, capsys):
+def test_cli_runs_training_evaluation_and_prediction(tmp_path: Path, sample_config: Config, capsys: pytest.CaptureFixture[str]) -> None:
     """Exercise YAML configuration, selected benchmarks and folder prediction.
 
     Args:
         tmp_path (Path): Temporary directory for this experiment.
         sample_config (Config): Small model, synthetic training pairs and two local benchmarks.
-        capsys (pytest.CaptureFixture): Captured CLI output and diagnostics.
+        capsys (pytest.CaptureFixture[str]): Captured CLI output and diagnostics.
     """
     recipe = Path(tmp_path, "config.yaml")
     recipe.write_text(yaml.safe_dump(asdict(sample_config)))
@@ -322,14 +326,16 @@ def test_cli_runs_training_evaluation_and_prediction(tmp_path, sample_config, ca
     assert sorted(p.name for p in output.iterdir()) == ["0.png", "1.png"]
 
 
-def test_cli_selects_versioned_pairs(tmp_path, sample_config, monkeypatch, capsys):
+def test_cli_selects_versioned_pairs(
+    tmp_path: Path, sample_config: Config, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Train on a V2 override and evaluate both image grids from Hub IDs.
 
     Args:
         tmp_path (Path): Location of mock Hub snapshots and training outputs.
         sample_config (Config): A small recipe for scaled training pairs.
         monkeypatch (pytest.MonkeyPatch): Redirect Hub requests to the mock snapshots.
-        capsys (pytest.CaptureFixture): Captured CLI output.
+        capsys (pytest.CaptureFixture[str]): Captured CLI output.
     """
     versions = [f"ChangyuLiu/RealSRV{version}" for version in (1, 2, 3)]
     gt = np.full((16, 20, 3), 130, dtype=np.uint8)
@@ -338,8 +344,18 @@ def test_cli_selects_versioned_pairs(tmp_path, sample_config, monkeypatch, capsy
     for dataset in versions:
         write_shard(tmp_path / dataset, [make_image_pair() if dataset == versions[2] else rows[0]], "test-x2.parquet")
 
-    def snapshot(dataset, *, repo_type, revision, allow_patterns):
-        """Resolve the selected version without inheriting the original revision."""
+    def snapshot(dataset: str, *, repo_type: str, revision: str | None, allow_patterns: list[str]) -> str:
+        """Resolve the selected version without inheriting the original revision.
+
+        Args:
+            dataset (str): Hub dataset identifier.
+            repo_type (str): Hub repository type.
+            revision (str | None): Requested snapshot revision, if pinned.
+            allow_patterns (list[str]): Shard patterns requested from the Hub.
+
+        Returns:
+            str: Path to the selected mock snapshot.
+        """
         assert repo_type == "dataset" and dataset in versions and revision is None
         assert allow_patterns[0] in ("data/train-x2.parquet", "data/test-x2.parquet")
         return str(tmp_path / dataset)
@@ -357,7 +373,7 @@ def test_cli_selects_versioned_pairs(tmp_path, sample_config, monkeypatch, capsy
     assert {name: metrics["num_images"] for name, metrics in scores.items()} == {"RealSRV1": 1, "RealSRV2": 1, "RealSRV3": 1}
 
 
-def test_tiling_and_mixed_batches(tmp_path, sample_config):
+def test_tiling_and_mixed_batches(tmp_path: Path, sample_config: Config) -> None:
     """Cover odd sizes, mixed dimensions and overlapping paths.
 
     Args:
@@ -388,7 +404,7 @@ def test_tiling_and_mixed_batches(tmp_path, sample_config):
         single.predict(Path(inputs, "0.png"), path)
 
 
-def test_validation_and_selected_weights(sample_config, tmp_path, monkeypatch):
+def test_validation_and_selected_weights(sample_config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep independent PSNR/SSIM records and select the configured metric.
 
     Args:
@@ -399,8 +415,16 @@ def test_validation_and_selected_weights(sample_config, tmp_path, monkeypatch):
     cfg = replace(sample_config, train=replace(sample_config.train, epochs=2), evaluation=replace(sample_config.evaluation, selection_metric="ssim"))
     values = iter([(23, 0.94), (20, 0.98)])
 
-    def scores(*args, **kwargs):
-        """Decouple metric order from the two training steps."""
+    def scores(*args: object, **kwargs: object) -> dict:
+        """Decouple metric order from the two training steps.
+
+        Args:
+            *args (object): Positional arguments passed by the evaluator.
+            **kwargs (object): Keyword arguments passed by the evaluator.
+
+        Returns:
+            dict: Metrics for the next validation epoch.
+        """
         psnr, ssim = next(values)
         return {"datasets": {}, "mean": {"psnr": psnr, "ssim": ssim}}
 
@@ -412,7 +436,7 @@ def test_validation_and_selected_weights(sample_config, tmp_path, monkeypatch):
     assert not torch.equal(state["best"]["psnr"]["parameters"]["conv1.weight"], state["best"]["ssim"]["parameters"]["conv1.weight"])
 
 
-def test_evaluation_saves_model_rgb(tmp_path, sample_config):
+def test_evaluation_saves_model_rgb(tmp_path: Path, sample_config: Config) -> None:
     """Save the exact RGB prediction independently of the ground truth.
 
     Args:

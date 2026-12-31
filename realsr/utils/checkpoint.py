@@ -86,17 +86,6 @@ class TrainingProgress:
         return improved
 
 
-def _save_atomic(path: Path, payload: dict) -> None:
-    """Publish a complete file only after serialization succeeds.
-
-    Args:
-        path (Path): Destination file.
-        payload (dict): Tensors and primitive metadata.
-    """
-    with stage_output_file(path) as temporary:
-        torch.save(payload, temporary)
-
-
 @dataclass
 class TrainingRecords:
     """Keep the committed metric rows and best model snapshots together.
@@ -115,7 +104,7 @@ class TrainingRecords:
         Args:
             run (Path): Experiment directory.
             selection (str): Metric selecting best.pt.
-            improved (list[str] | None, optional): Newly improved metrics. Omit to restore every best file and the entire CSV.
+            improved (list[str] | None): Newly improved metrics. Omit to restore every best file and the entire CSV.
         """
         for metric in self.best if improved is None else improved:
             weights = Path(run, f"best_{metric}.pt")
@@ -149,123 +138,15 @@ def _build_weights_payload(model: RealSRRCAN, parameters: dict) -> dict:
     return {"kind": MODEL_KIND, "architecture": model.architecture, "parameters": parameters}
 
 
-def save_weights(path: Path, model: RealSRRCAN) -> None:
-    """Export a trained network without its optimizer or training history.
+def _save_atomic(path: Path, payload: dict) -> None:
+    """Publish a complete file only after serialization succeeds.
 
     Args:
-        path (Path): Destination path for the completed file.
-        model (RealSRRCAN): Unwrapped network that defines the exported architecture.
+        path (Path): Destination file.
+        payload (dict): Tensors and primitive metadata.
     """
-    _save_atomic(path, _build_weights_payload(model, model.state_dict()))
-
-
-def load_model(path: str | Path, device: torch.device, *, scale: int | None = None) -> RealSRRCAN:
-    """Load a portable export or an original RCAN state dictionary strictly.
-
-    Args:
-        path (str | Path): Portable model or legacy archive containing state_dict.
-        device (torch.device): Target device for inference.
-        scale (int | None, optional): Expected scale, required for unrecognized legacy archives.
-
-    Returns:
-        RealSRRCAN: The loaded network in evaluation mode.
-
-    Raises:
-        ValueError: If the checksum, model format, tensor shapes or magnification do not match.
-    """
-    path = Path(path)
-    with path.open("rb") as handle:
-        legacy = _LEGACY_ARCHIVES.get(path.name)
-        digest = legacy[0] if legacy else CHECKSUMS.get(path.name)
-        if digest is not None:
-            if hashlib.file_digest(handle, "sha256").hexdigest() != digest:
-                raise ValueError(f"SHA-256 mismatch for {path.name}")
-            handle.seek(0)
-        data = torch.load(handle, map_location="cpu", weights_only=True)
-        if not isinstance(data, dict):
-            raise ValueError(f"Expected standalone RealSR weights at {path}")
-        if data.get("kind") == MODEL_KIND:
-            architecture = data.get("architecture")
-            if not isinstance(architecture, dict) or architecture.keys() != ModelConfig().architecture.keys():
-                raise ValueError("Invalid model architecture in weights")
-            config = ModelConfig(**architecture)
-            state = data.get("parameters")
-        elif "state_dict" in data and "kind" not in data:
-            # Recognize renamed legacy files by content as well.
-            if digest is None:
-                handle.seek(0)
-                digest = hashlib.file_digest(handle, "sha256").hexdigest()
-            matched = next((factor for sha, factor in _LEGACY_ARCHIVES.values() if sha == digest), scale)
-            if matched is None:
-                raise ValueError("Specify --scale for legacy weights without a recognized checksum")
-            config = ModelConfig(upscale_factor=matched)
-            state = data["state_dict"]
-        else:
-            raise ValueError(f"Expected standalone RealSR weights at {path}")
-    if scale is not None and scale != config.upscale_factor:
-        raise ValueError("Weights and requested scale differ")
-    if not isinstance(state, dict):
-        raise ValueError(f"Expected a model state dictionary at {path}")
-    model = RealSRRCAN(**config.architecture)
-    try:
-        model.load_state_dict(state, strict=True)
-    except (RuntimeError, TypeError) as error:
-        raise ValueError(f"Weights do not match RealSR-RCAN architecture: {path}") from error
-    return model.to(device).eval()
-
-
-def initialize_model(config: ModelConfig, resume: Path | None) -> RealSRRCAN:
-    """Build the network or start from matching standalone weights.
-
-    Args:
-        config (ModelConfig): Architecture and optional starting weights for a new run.
-        resume (Path | None): Full checkpoint path. When set, skip loading initial weights.
-
-    Returns:
-        RealSRRCAN: Model ready for training or restoration of a full checkpoint.
-
-    Raises:
-        ValueError: If the weights do not match the requested architecture.
-    """
-    if resume or not config.initial_weights:
-        return RealSRRCAN(**config.architecture)
-    model = load_model(config.initial_weights, torch.device("cpu"), scale=config.upscale_factor)
-    if model.architecture != config.architecture:
-        raise ValueError("Initial model architecture does not match the recipe")
-    return model.train()
-
-
-def capture_rng(device: torch.device) -> dict[str, Any]:
-    """Encode RNGs using only primitives and tensors supported by weights_only.
-
-    Args:
-        device (torch.device): Training device whose CUDA stream state should be captured.
-
-    Returns:
-        dict[str, Any]: Python, NumPy, CPU and optional CUDA random states.
-    """
-    name, keys, pos, gaussian, cached = np.random.get_state()
-    return {
-        "python": random.getstate(),
-        "numpy": (name, np.asarray(keys).tolist(), pos, gaussian, cached),
-        "torch": torch.get_rng_state(),
-        "cuda": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
-    }
-
-
-def restore_rng(state: dict[str, Any], device: torch.device) -> None:
-    """Restore streams after construction and before creating the next epoch iterator.
-
-    Args:
-        state (dict[str, Any]): Random streams captured at an epoch boundary.
-        device (torch.device): Training device whose random stream should be restored.
-    """
-    random.setstate(state["python"])
-    name, keys, pos, gaussian, cached = state["numpy"]
-    np.random.set_state((name, np.array(keys, dtype=np.uint32), pos, gaussian, cached))
-    torch.set_rng_state(state["torch"])
-    if device.type == "cuda":
-        torch.cuda.set_rng_state(state["cuda"], device)
+    with stage_output_file(path) as temporary:
+        torch.save(payload, temporary)
 
 
 def _snapshot_to_cpu(value: Any) -> Any:
@@ -305,64 +186,43 @@ def _write_checkpoint(path: Path, payload: dict, improved: list[str], report: Ca
         report(records.rows[-1])
 
 
-def save_checkpoint(
-    path: Path,
-    progress: TrainingProgress,
-    components: dict,
-    settings: dict,
-    *,
-    executor: Executor,
-    rank: int,
-    records: TrainingRecords,
-    improved: list[str],
-    report: Callable[[dict], None] | None = None,
-) -> Future[None] | None:
-    """Collect random streams and publish one consistent epoch snapshot on rank zero.
+def capture_rng(device: torch.device) -> dict[str, Any]:
+    """Encode RNGs using only primitives and tensors supported by weights_only.
 
     Args:
-        path (Path): Checkpoint destination.
-        progress (TrainingProgress): Epoch, step and validation history.
-        components (dict): Unwrapped models, optimizers, schedulers, EMA and gradient scaler.
-        settings (dict): Training settings that must agree on resume.
-        executor (Executor): Background writer for an independent host snapshot.
-        rank (int): Global rank contributing its random state.
-        records (TrainingRecords): Epoch metrics and best snapshots for the current run.
-        improved (list[str]): Metrics whose best weights changed in this epoch.
-        report (Callable[[dict], None] | None, optional): Optional logger for a committed epoch.
+        device (torch.device): Training device whose CUDA stream state should be captured.
 
     Returns:
-        Future[None] | None: Pending write on the primary rank, or None on other ranks.
+        dict[str, Any]: Python, NumPy, CPU and optional CUDA random states.
     """
-    cuda = settings["device_type"] == "cuda"
-    rng = capture_rng(torch.device(settings["device_type"]))
-    world_size = settings["world_size"]
-    streams: list[Any] | None = [rng]
-    if world_size > 1:
-        streams = [None] * world_size if rank == 0 else None
-        dist.gather_object(rng, streams, dst=0)
-        if streams is None:
-            return None
-    payload = {
-        "kind": TRAINING_KIND,
-        "settings": settings,
-        "progress": asdict(progress),
-        "states": {name: component.state_dict() for name, component in components.items()},
-        "rank_rng": streams,
+    name, keys, pos, gaussian, cached = np.random.get_state()
+    return {
+        "python": random.getstate(),
+        "numpy": (name, np.asarray(keys).tolist(), pos, gaussian, cached),
+        "torch": torch.get_rng_state(),
+        "cuda": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
     }
-    snapshot = _snapshot_to_cpu(payload)
-    if cuda:
-        # Wait once for all nonblocking copies before the writer reads host memory.
-        torch.cuda.current_stream().synchronize()
-    if improved:
-        states = snapshot["states"]
-        parameters = states["model"]
-        if "ema" in states:
-            parameters = {key.removeprefix("module."): value for key, value in states["ema"].items() if key.startswith("module.")}
-        weights = _build_weights_payload(components["model"], parameters)
-        records.best.update(dict.fromkeys(improved, weights))
-    snapshot["rows"] = records.rows.copy()
-    snapshot["best"] = records.best.copy()
-    return executor.submit(_write_checkpoint, path, snapshot, improved, report)
+
+
+def initialize_model(config: ModelConfig, resume: Path | None) -> RealSRRCAN:
+    """Build the network or start from matching standalone weights.
+
+    Args:
+        config (ModelConfig): Architecture and optional starting weights for a new run.
+        resume (Path | None): Full checkpoint path. When set, skip loading initial weights.
+
+    Returns:
+        RealSRRCAN: Model ready for training or restoration of a full checkpoint.
+
+    Raises:
+        ValueError: If the weights do not match the requested architecture.
+    """
+    if resume or not config.initial_weights:
+        return RealSRRCAN(**config.architecture)
+    model = load_model(config.initial_weights, torch.device("cpu"), scale=config.upscale_factor)
+    if model.architecture != config.architecture:
+        raise ValueError("Initial model architecture does not match the recipe")
+    return model.train()
 
 
 def load_checkpoint(path: Path, components: dict, settings: dict, *, rank: int) -> tuple[TrainingProgress, TrainingRecords]:
@@ -441,3 +301,143 @@ def load_checkpoint(path: Path, components: dict, settings: dict, *, rank: int) 
     records = TrainingRecords(data["rows"], data["best"]) if rank == 0 else TrainingRecords()
     restore_rng(data["rank_rng"][rank], torch.device(settings["device_type"]))
     return progress, records
+
+
+def load_model(path: str | Path, device: torch.device, *, scale: int | None = None) -> RealSRRCAN:
+    """Load a portable export or an original RCAN state dictionary strictly.
+
+    Args:
+        path (str | Path): Portable model or legacy archive containing state_dict.
+        device (torch.device): Target device for inference.
+        scale (int | None): Expected scale, required for unrecognized legacy archives.
+
+    Returns:
+        RealSRRCAN: The loaded network in evaluation mode.
+
+    Raises:
+        ValueError: If the checksum, model format, tensor shapes or magnification do not match.
+    """
+    path = Path(path)
+    with path.open("rb") as handle:
+        legacy = _LEGACY_ARCHIVES.get(path.name)
+        digest = legacy[0] if legacy else CHECKSUMS.get(path.name)
+        if digest is not None:
+            if hashlib.file_digest(handle, "sha256").hexdigest() != digest:
+                raise ValueError(f"SHA-256 mismatch for {path.name}")
+            handle.seek(0)
+        data = torch.load(handle, map_location="cpu", weights_only=True)
+        if not isinstance(data, dict):
+            raise ValueError(f"Expected standalone RealSR weights at {path}")
+        if data.get("kind") == MODEL_KIND:
+            architecture = data.get("architecture")
+            if not isinstance(architecture, dict) or architecture.keys() != ModelConfig().architecture.keys():
+                raise ValueError("Invalid model architecture in weights")
+            config = ModelConfig(**architecture)
+            state = data.get("parameters")
+        elif "state_dict" in data and "kind" not in data:
+            # Recognize renamed legacy files by content as well.
+            if digest is None:
+                handle.seek(0)
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+            matched = next((factor for sha, factor in _LEGACY_ARCHIVES.values() if sha == digest), scale)
+            if matched is None:
+                raise ValueError("Specify --scale for legacy weights without a recognized checksum")
+            config = ModelConfig(upscale_factor=matched)
+            state = data["state_dict"]
+        else:
+            raise ValueError(f"Expected standalone RealSR weights at {path}")
+    if scale is not None and scale != config.upscale_factor:
+        raise ValueError("Weights and requested scale differ")
+    if not isinstance(state, dict):
+        raise ValueError(f"Expected a model state dictionary at {path}")
+    model = RealSRRCAN(**config.architecture)
+    try:
+        model.load_state_dict(state, strict=True)
+    except (RuntimeError, TypeError) as error:
+        raise ValueError(f"Weights do not match RealSR-RCAN architecture: {path}") from error
+    return model.to(device).eval()
+
+
+def restore_rng(state: dict[str, Any], device: torch.device) -> None:
+    """Restore streams after construction and before creating the next epoch iterator.
+
+    Args:
+        state (dict[str, Any]): Random streams captured at an epoch boundary.
+        device (torch.device): Training device whose random stream should be restored.
+    """
+    random.setstate(state["python"])
+    name, keys, pos, gaussian, cached = state["numpy"]
+    np.random.set_state((name, np.array(keys, dtype=np.uint32), pos, gaussian, cached))
+    torch.set_rng_state(state["torch"])
+    if device.type == "cuda":
+        torch.cuda.set_rng_state(state["cuda"], device)
+
+
+def save_checkpoint(
+    path: Path,
+    progress: TrainingProgress,
+    components: dict,
+    settings: dict,
+    *,
+    executor: Executor,
+    rank: int,
+    records: TrainingRecords,
+    improved: list[str],
+    report: Callable[[dict], None] | None = None,
+) -> Future[None] | None:
+    """Collect random streams and publish one consistent epoch snapshot on rank zero.
+
+    Args:
+        path (Path): Checkpoint destination.
+        progress (TrainingProgress): Epoch, step and validation history.
+        components (dict): Unwrapped models, optimizers, schedulers, EMA and gradient scaler.
+        settings (dict): Training settings that must agree on resume.
+        executor (Executor): Background writer for an independent host snapshot.
+        rank (int): Global rank contributing its random state.
+        records (TrainingRecords): Epoch metrics and best snapshots for the current run.
+        improved (list[str]): Metrics whose best weights changed in this epoch.
+        report (Callable[[dict], None] | None): Optional logger for a committed epoch.
+
+    Returns:
+        Future[None] | None: Pending write on the primary rank, or None on other ranks.
+    """
+    cuda = settings["device_type"] == "cuda"
+    rng = capture_rng(torch.device(settings["device_type"]))
+    world_size = settings["world_size"]
+    streams: list[Any] | None = [rng]
+    if world_size > 1:
+        streams = [None] * world_size if rank == 0 else None
+        dist.gather_object(rng, streams, dst=0)
+        if streams is None:
+            return None
+    payload = {
+        "kind": TRAINING_KIND,
+        "settings": settings,
+        "progress": asdict(progress),
+        "states": {name: component.state_dict() for name, component in components.items()},
+        "rank_rng": streams,
+    }
+    snapshot = _snapshot_to_cpu(payload)
+    if cuda:
+        # Wait once for all nonblocking copies before the writer reads host memory.
+        torch.cuda.current_stream().synchronize()
+    if improved:
+        states = snapshot["states"]
+        parameters = states["model"]
+        if "ema" in states:
+            parameters = {key.removeprefix("module."): value for key, value in states["ema"].items() if key.startswith("module.")}
+        weights = _build_weights_payload(components["model"], parameters)
+        records.best.update(dict.fromkeys(improved, weights))
+    snapshot["rows"] = records.rows.copy()
+    snapshot["best"] = records.best.copy()
+    return executor.submit(_write_checkpoint, path, snapshot, improved, report)
+
+
+def save_weights(path: Path, model: RealSRRCAN) -> None:
+    """Export a trained network without its optimizer or training history.
+
+    Args:
+        path (Path): Destination path for the completed file.
+        model (RealSRRCAN): Unwrapped network that defines the exported architecture.
+    """
+    _save_atomic(path, _build_weights_payload(model, model.state_dict()))

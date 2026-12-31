@@ -31,29 +31,6 @@ from realsr.utils.checkpoint import TrainingProgress
 from realsr.utils.files import stage_output_file
 
 
-def select_device(name: str) -> torch.device:
-    """Resolve automatic selection and validate requested hardware.
-
-    Args:
-        name (str): Auto, CPU or a CUDA device string.
-
-    Returns:
-        torch.device: A usable PyTorch device.
-
-    Raises:
-        ValueError: If the requested device type is unsupported or the CUDA device is unavailable.
-    """
-    if name == "auto":
-        name = "cuda" if torch.cuda.is_available() else "cpu"
-    device = torch.device(name)
-    if device.type == "cuda":
-        if not torch.cuda.is_available() or (device.index or 0) >= torch.cuda.device_count():
-            raise ValueError(f"CUDA device unavailable: {name}")
-    elif device.type != "cpu":
-        raise ValueError(f"Unsupported device: {name}")
-    return device
-
-
 @dataclass(frozen=True)
 class TrainingContext:
     """Identify one process in a training run.
@@ -70,47 +47,55 @@ class TrainingContext:
 
     @property
     def distributed(self) -> bool:
-        """Whether multiple processes share this run."""
+        """Whether multiple processes share this run.
+
+        Returns:
+            bool: True when this run has multiple processes.
+        """
         return self.world_size > 1
 
     @property
     def is_main_process(self) -> bool:
-        """Whether this process writes shared experiment files."""
+        """Whether this process writes shared experiment files.
+
+        Returns:
+            bool: True for the process responsible for shared output.
+        """
         return self.rank == 0
 
 
-@contextmanager
-def training_context(name: str) -> Iterator[TrainingContext]:
-    """Select a local device and own only process groups started here.
+def build_epoch_record(progress: TrainingProgress, evaluation: EvaluationResult) -> dict:
+    """Flatten progress and per-dataset results into one checkpoint and CSV row.
 
     Args:
-        name (str): Requested device. Under torchrun each CUDA process uses LOCAL_RANK.
+        progress (TrainingProgress): Updated counters and best scores.
+        evaluation (EvaluationResult): Per-dataset scores and their equal-weight mean.
 
-    Yields:
-        TrainingContext: Device and process identity after distributed initialization.
-
-    Raises:
-        ValueError: If the requested CUDA index conflicts with the local rank.
+    Returns:
+        dict: Flat fields for one completed epoch.
     """
-    device = select_device(name)
-    initialized = dist.is_initialized()
-    world_size = dist.get_world_size() if initialized else int(os.environ.get("WORLD_SIZE", "1"))
-    if world_size > 1 and device.type == "cuda":
-        local_rank = int(os.environ["LOCAL_RANK"]) if "LOCAL_RANK" in os.environ else torch.cuda.current_device()
-        if device.index is not None and device.index != local_rank:
-            raise ValueError("Use --device cuda with torchrun to select the GPU for each local rank")
-        device = select_device(f"cuda:{local_rank}")
-    own_group = world_size > 1 and not initialized
-    context = torch.cuda.device(device) if device.type == "cuda" else nullcontext()
-    with context:
-        if own_group:
-            dist.init_process_group(backend="nccl" if device.type == "cuda" and dist.is_nccl_available() else "gloo")
-        try:
-            rank = dist.get_rank() if world_size > 1 else 0
-            yield TrainingContext(device, rank, world_size)
-        finally:
-            if own_group:
-                dist.destroy_process_group()
+    row = asdict(progress)
+    for name, scores in evaluation["datasets"].items():
+        row.update({f"{name}/{key}": value for key, value in scores.items()})
+    return row
+
+
+def log_epoch_metrics(row: dict, add_scalar: Callable[[str, float, int], None]) -> None:
+    """Log committed validation metrics to the console and TensorBoard.
+
+    Args:
+        row (dict): Flattened result for one epoch.
+        add_scalar (Callable[[str, float, int], None]): TensorBoard scalar writer.
+    """
+    groups: dict[str, list[str]] = {}
+    for key, value in row.items():
+        if value is None or ("/" not in key and key not in ("psnr", "ssim")):
+            continue
+        add_scalar(f"validation/{key}", value, row["epoch"])
+        name, _, metric = key.rpartition("/")
+        groups.setdefault(name or "Mean", []).append(f"{metric} {value:.6f}")
+    for name, values in groups.items():
+        print(f"Epoch {row['epoch']} {name} {' '.join(values)}")
 
 
 def reduce_sum(value: torch.Tensor) -> torch.Tensor:
@@ -155,7 +140,12 @@ def save_run_metadata(run: Path, config: Config, context: TrainingContext, metad
     if Path(root, ".git").exists():
         try:
             environment["commit"] = subprocess.check_output(
-                ["git", "rev-parse", "HEAD"], text=True, cwd=root, env=os.environ.copy(), timeout=5, stderr=subprocess.DEVNULL
+                ["git", "rev-parse", "HEAD"],
+                text=True,
+                cwd=root,
+                env=os.environ.copy(),
+                timeout=5,
+                stderr=subprocess.DEVNULL,
             ).strip()
         except (OSError, subprocess.SubprocessError):
             environment["commit"] = None
@@ -171,35 +161,58 @@ def save_run_metadata(run: Path, config: Config, context: TrainingContext, metad
         handle.write(json.dumps(event) + "\n")
 
 
-def build_epoch_record(progress: TrainingProgress, evaluation: EvaluationResult) -> dict:
-    """Flatten progress and per-dataset results into one checkpoint and CSV row.
+def select_device(name: str) -> torch.device:
+    """Resolve automatic selection and validate requested hardware.
 
     Args:
-        progress (TrainingProgress): Updated counters and best scores.
-        evaluation (EvaluationResult): Per-dataset scores and their equal-weight mean.
+        name (str): Auto, CPU or a CUDA device string.
 
     Returns:
-        dict: Flat fields for one completed epoch.
+        torch.device: A usable PyTorch device.
+
+    Raises:
+        ValueError: If the requested device type is unsupported or the CUDA device is unavailable.
     """
-    row = asdict(progress)
-    for name, scores in evaluation["datasets"].items():
-        row.update({f"{name}/{key}": value for key, value in scores.items()})
-    return row
+    if name == "auto":
+        name = "cuda" if torch.cuda.is_available() else "cpu"
+    device = torch.device(name)
+    if device.type == "cuda":
+        if not torch.cuda.is_available() or (device.index or 0) >= torch.cuda.device_count():
+            raise ValueError(f"CUDA device unavailable: {name}")
+    elif device.type != "cpu":
+        raise ValueError(f"Unsupported device: {name}")
+    return device
 
 
-def log_epoch_metrics(row: dict, add_scalar: Callable[[str, float, int], None]) -> None:
-    """Log committed validation metrics to the console and TensorBoard.
+@contextmanager
+def training_context(name: str) -> Iterator[TrainingContext]:
+    """Select a local device and own only process groups started here.
 
     Args:
-        row (dict): Flattened result for one epoch.
-        add_scalar (Callable[[str, float, int], None]): TensorBoard scalar writer.
+        name (str): Requested device. Under torchrun each CUDA process uses LOCAL_RANK.
+
+    Yields:
+        TrainingContext: Device and process identity after distributed initialization.
+
+    Raises:
+        ValueError: If the requested CUDA index conflicts with the local rank.
     """
-    groups: dict[str, list[str]] = {}
-    for key, value in row.items():
-        if value is None or ("/" not in key and key not in ("psnr", "ssim")):
-            continue
-        add_scalar(f"validation/{key}", value, row["epoch"])
-        name, _, metric = key.rpartition("/")
-        groups.setdefault(name or "Mean", []).append(f"{metric} {value:.6f}")
-    for name, values in groups.items():
-        print(f"Epoch {row['epoch']} {name} {' '.join(values)}")
+    device = select_device(name)
+    initialized = dist.is_initialized()
+    world_size = dist.get_world_size() if initialized else int(os.environ.get("WORLD_SIZE", "1"))
+    if world_size > 1 and device.type == "cuda":
+        local_rank = int(os.environ["LOCAL_RANK"]) if "LOCAL_RANK" in os.environ else torch.cuda.current_device()
+        if device.index is not None and device.index != local_rank:
+            raise ValueError("Use --device cuda with torchrun to select the GPU for each local rank")
+        device = select_device(f"cuda:{local_rank}")
+    own_group = world_size > 1 and not initialized
+    context = torch.cuda.device(device) if device.type == "cuda" else nullcontext()
+    with context:
+        if own_group:
+            dist.init_process_group(backend="nccl" if device.type == "cuda" and dist.is_nccl_available() else "gloo")
+        try:
+            rank = dist.get_rank() if world_size > 1 else 0
+            yield TrainingContext(device, rank, world_size)
+        finally:
+            if own_group:
+                dist.destroy_process_group()

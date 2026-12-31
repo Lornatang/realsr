@@ -25,7 +25,7 @@ def bgr_to_tensor(bgr: np.ndarray | Path, *, normalize: bool = True) -> torch.Te
 
     Args:
         bgr (np.ndarray | Path): Unsigned 8-bit HWC image in BGR order or a path to decode.
-        normalize (bool, optional): Scale to [0, 1]. Disable to defer conversion until after batching.
+        normalize (bool): Scale to [0, 1]. Disable to defer conversion until after batching.
 
     Returns:
         torch.Tensor: RGB image in CHW order, as normalized float32 or original uint8.
@@ -43,19 +43,6 @@ def bgr_to_tensor(bgr: np.ndarray | Path, *, normalize: bool = True) -> torch.Te
         raise ValueError("Expected an 8-bit BGR image")
     rgb = torch.from_numpy(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)).permute(2, 0, 1)
     return rgb.float().div_(255) if normalize else rgb
-
-
-def tensor_to_bgr(image: torch.Tensor) -> np.ndarray:
-    """Convert a normalized RGB tensor to an OpenCV image.
-
-    Args:
-        image (torch.Tensor): A single RGB image of shape (3, H, W).
-
-    Returns:
-        np.ndarray: An HWC array in BGR order, rounded and clipped to [0, 255] as uint8.
-    """
-    rgb = image.detach().permute(1, 2, 0).float().mul(255).round().clamp(0, 255).byte().cpu().numpy()
-    return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
 
 def rgb_to_y(image: torch.Tensor) -> torch.Tensor:
@@ -89,3 +76,16 @@ def save_image(path: Path, bgr: np.ndarray) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if not cv2.imwrite(str(path), bgr):
         raise OSError(f"Cannot write image: {path}")
+
+
+def tensor_to_bgr(image: torch.Tensor) -> np.ndarray:
+    """Convert a normalized RGB tensor to an OpenCV image.
+
+    Args:
+        image (torch.Tensor): A single RGB image of shape (3, H, W).
+
+    Returns:
+        np.ndarray: An HWC array in BGR order, rounded and clipped to [0, 255] as uint8.
+    """
+    rgb = image.detach().permute(1, 2, 0).float().mul(255).round().clamp(0, 255).byte().cpu().numpy()
+    return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)

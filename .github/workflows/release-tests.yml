@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       compare_pretrained:
-        description: Compare RealSR-RCAN and the authors' LP-KPN on 300 RealSR V3 center crops
+        description: Compare RealSR-RCAN and LP-KPN on 300 RealSR V3 center crops
         type: boolean
         default: false
 

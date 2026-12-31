@@ -28,26 +28,6 @@ CHECKSUMS = {
 WEIGHTS = {Path(name).stem: Path(PRETRAINED_DIR, name) for name in CHECKSUMS}
 
 
-@contextmanager
-def stage_output_file(path: Path) -> Iterator[Path]:
-    """Replace a destination only after its temporary sibling is closed successfully.
-
-    Args:
-        path (Path): Destination path for the completed file.
-
-    Yields:
-        Path: Sibling temporary file, published atomically when the context exits successfully.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as file:
-        temporary = Path(file.name)
-    try:
-        yield temporary
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
 def download_weights(model: str) -> Path:
     """Download one released model or reuse a verified copy.
 
@@ -79,3 +59,23 @@ def download_weights(model: str) -> Path:
         if checksum.hexdigest() != CHECKSUMS[target.name]:
             raise ValueError(f"SHA-256 mismatch for {target.name}")
     return target
+
+
+@contextmanager
+def stage_output_file(path: Path) -> Iterator[Path]:
+    """Replace a destination only after its temporary sibling is closed successfully.
+
+    Args:
+        path (Path): Destination path for the completed file.
+
+    Yields:
+        Path: Sibling temporary file, published atomically when the context exits successfully.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as file:
+        temporary = Path(file.name)
+    try:
+        yield temporary
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
