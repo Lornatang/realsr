@@ -142,6 +142,38 @@ def test_initial_weights_start_new_run(sample_config, tmp_path, ema):
         train(cfg, device="cpu", output=tmp_path, initial_weights=Path(first, "last.pt"))
 
 
+def test_paper_training_and_scaled_evaluation(sample_config, tmp_path):
+    """Train on registered V1 inputs and evaluate the export on both image grids.
+
+    Args:
+        sample_config (Config): Small 2× network with two scaled validation datasets.
+        tmp_path (Path): Temporary camera archive and run directory.
+    """
+    root = Path(tmp_path, "RealSR (ICCV2019)")
+    rng = np.random.default_rng(13)
+    for camera in ("Canon", "Nikon"):
+        for split in ("Train", "Test"):
+            folder = Path(root, camera, split, "2")
+            folder.mkdir(parents=True)
+            for suffix in ("LR2", "HR"):
+                image = rng.integers(0, 256, (23, 29, 3), dtype=np.uint8)
+                assert cv2.imwrite(str(Path(folder, f"{camera}_001_{suffix}.png")), image)
+
+    source = replace(sample_config.data.train, expected_count=2)
+    cfg = replace(sample_config, data=replace(sample_config.data, train=source))
+    run = train(cfg, train_dataset=root, device="cpu", output=tmp_path)
+    metadata = json.loads(Path(run, "data.json").read_text())
+    assert metadata["train"]["num_images"] == 2
+    assert all("/Train/2/" in name for name in metadata["train"]["sha256"])
+    weights = Path(run, "model.pt")
+    scaled = evaluate(cfg, weights, "cpu")
+    assert set(scaled["datasets"]) == {"A", "B"}
+    output = Path(tmp_path, "predictions")
+    registered = evaluate(cfg, weights, "cpu", datasets=[str(root)], output=output)
+    assert registered["datasets"][root.name]["num_images"] == 2
+    assert cv2.imread(str(Path(output, root.name, "Canon_001.png"))).shape == (23, 29, 3)
+
+
 def test_training_overfits_fixed_patch(sample_config):
     """Check RGB L1, gradient updates and learning rate decay against one synthetic pair.
 

@@ -119,7 +119,7 @@ class Trainer:
             gt = gt.contiguous(memory_format=torch.channels_last)
         self.optimizer.zero_grad(set_to_none=True)
         with torch.autocast(self.device.type, enabled=self.scaler.is_enabled()):
-            sr = self.forward(lr)
+            sr = self.forward(lr, same_size=lr.shape[-2:] == gt.shape[-2:])
             loss = self.config.loss.pixel * F.l1_loss(sr, gt)
         self.scaler.scale(loss).backward()
         self.scaler.step(self.optimizer)

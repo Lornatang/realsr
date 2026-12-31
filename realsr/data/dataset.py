@@ -29,6 +29,34 @@ from realsr.config import SUPPORTED_SCALES, Config, DatasetSource
 from realsr.utils.image import IMAGE_SUFFIXES, bgr_to_tensor
 
 
+def _paper_pairs(root: Path, split: str, scale: int) -> list[tuple[Path, Path]]:
+    """Match the registered LR and HR files in the original RealSR V1 archive.
+
+    Args:
+        root (Path): Extracted directory containing Canon and Nikon.
+        split (str): Training or test partition.
+        scale (int): Optical scale in the directory and LR suffix.
+
+    Returns:
+        list[tuple[Path, Path]]: Ordered pairs, or an empty list for other directory layouts.
+
+    Raises:
+        ValueError: If a camera folder contains incomplete pairs at the selected scale.
+    """
+    pairs: list[tuple[Path, Path]] = []
+    for camera in ("Canon", "Nikon"):
+        folder = Path(root, camera, split.capitalize(), str(scale))
+        if not folder.is_dir():
+            continue
+        lr_suffix = f"_LR{scale}.png"
+        lr = {p.name.removesuffix(lr_suffix) for p in folder.glob(f"{camera}_*{lr_suffix}")}
+        hr = {p.name.removesuffix("_HR.png") for p in folder.glob(f"{camera}_*_HR.png")}
+        if not lr or lr != hr:
+            raise ValueError(f"Expected matching RealSR pairs at {folder}, unmatched names: {sorted(lr ^ hr)[:5]}")
+        pairs.extend((Path(folder, name + lr_suffix), Path(folder, name + "_HR.png")) for name in sorted(lr))
+    return pairs
+
+
 def _image_pairs(root: Path, split: str, scale: int) -> list[tuple[Path, Path]]:
     """Match local LR/HR files by exact filename, allowing one directory per camera.
 
@@ -52,7 +80,7 @@ def _image_pairs(root: Path, split: str, scale: int) -> list[tuple[Path, Path]]:
             raise ValueError(f"Expected matching nonempty LR/HR folders at {path}, unmatched names: {sorted(lr ^ hr)[:5]}")
         pairs.extend((Path(lr_dir, name), Path(hr_dir, name)) for name in sorted(lr))
     if not pairs:
-        raise FileNotFoundError(f"No paired LR/HR directories at {folder} or Parquet files under {root}/data")
+        raise FileNotFoundError(f"No RealSR camera folders, paired images at {folder} or Parquet files under {root}/data")
     return pairs
 
 
@@ -110,6 +138,7 @@ class PairedImageDataset(Dataset):
         if type(scale) is not int or scale not in SUPPORTED_SCALES:
             raise ValueError(f"Unsupported scale: {scale}")
         self.scale = scale
+        self.spatial_scale = scale
         root = Path(source.dataset)
         split = source.split
         shard = f"{split}-x{scale}.parquet"
@@ -132,8 +161,14 @@ class PairedImageDataset(Dataset):
             self.rows = _read_parquet(paths, source, scale)
             self.names = self.rows["filename"].to_pylist()
         else:
-            self.paths = _image_pairs(root, split, scale)
-            self.names = [lr.name for lr, _ in self.paths]
+            self.paths = _paper_pairs(root, split, scale)
+            if self.paths:
+                # In V1 the camera scale identifies the capture, not a difference in pixel dimensions.
+                self.spatial_scale = 1
+                self.names = [hr.name.removesuffix("_HR.png") + ".png" for _, hr in self.paths]
+            else:
+                self.paths = _image_pairs(root, split, scale)
+                self.names = [lr.name for lr, _ in self.paths]
             paths = [path for pair in self.paths for path in pair]
         if not self.names or (source.expected_count is not None and len(self) != source.expected_count):
             raise ValueError(f"{source.name} x{scale} expected {source.expected_count or 'at least one'} pairs, found {len(self)}")
@@ -209,8 +244,8 @@ class PairedImageDataset(Dataset):
         lr, gt = (cv2.imdecode(np.frombuffer(blob, np.uint8), cv2.IMREAD_COLOR) for blob in blobs)
         if lr is None or gt is None:
             raise ValueError(f"Cannot decode image pair: {self.names[index]}")
-        if gt.shape[:2] != tuple(side * self.scale for side in lr.shape[:2]):
-            raise ValueError(f"Image size mismatch at x{self.scale}: {self.names[index]}")
+        if gt.shape[:2] != tuple(side * self.spatial_scale for side in lr.shape[:2]):
+            raise ValueError(f"Image size mismatch at x{self.scale}: {self.names[index]} requires HR dimensions {self.spatial_scale} times LR")
         return lr, gt
 
     def __getitem__(self, index: int) -> dict:
@@ -241,7 +276,7 @@ class TrainingDataset(PairedImageDataset):
         super().__init__(config.data.train, config.model.upscale_factor)
         if len(self) < config.data.batch_size:
             raise ValueError("Training images must fill at least one global batch")
-        self.size = config.data.patch_size // self.scale
+        self.size = config.data.patch_size // self.spatial_scale
         self.seed = config.train.seed
         self.epoch = torch.zeros((), dtype=torch.long)
         if config.data.workers:
@@ -272,7 +307,7 @@ class TrainingDataset(PairedImageDataset):
 
             Args:
                 image (np.ndarray): Uncropped BGR image.
-                factor (int): Coordinate multiplier, one for LR and the magnification for HR.
+                factor (int): Coordinate multiplier. Both sides of a V1 pair use one.
 
             Returns:
                 torch.Tensor: Rotated and optionally reflected RGB patch.
@@ -281,7 +316,7 @@ class TrainingDataset(PairedImageDataset):
             patch = np.rot90(patch, turns)
             return bgr_to_tensor(patch[:, ::-1] if flip else patch, normalize=False)
 
-        return {"lr": transform(lr, 1), "gt": transform(gt, self.scale), "name": name}
+        return {"lr": transform(lr, 1), "gt": transform(gt, self.spatial_scale), "name": name}
 
 
 def _initialize_worker(worker_id: int) -> None:

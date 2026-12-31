@@ -130,7 +130,7 @@ class DataConfig:
 
     Attributes:
         train (DatasetSource): Registered training pairs for the selected scale.
-        patch_size (int): HR crop side length in pixels. The corresponding LR crop is smaller by the scale factor.
+        patch_size (int): HR crop side in pixels. V1 uses the same coordinates and extent for both images.
         batch_size (int): Global number of pairs divided evenly among training processes.
         workers (int): Data loader workers per process. Zero loads samples in the training process.
         prefetch_factor (int): Number of batches queued by each worker when workers are enabled.

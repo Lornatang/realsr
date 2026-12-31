@@ -60,6 +60,22 @@ def test_kernel_order_and_padding(shape):
     torch.testing.assert_close(op(features, image), expected)
 
 
+@pytest.mark.parametrize("scale", [2, 3, 4])
+def test_registered_input_skips_upsampling(scale):
+    """Run an already aligned input through the same kernels without a second enlargement.
+
+    Args:
+        scale (int): Optical scale of the paired inputs.
+    """
+    model = RealSRRCAN(channels=16, num_rg=1, num_rcab=1, upscale_factor=scale)
+    x = torch.rand(1, 3, 11, 13)
+    aligned = F.interpolate(x, scale_factor=scale, mode="nearest").requires_grad_()
+    y = model(aligned, same_size=True)
+    torch.testing.assert_close(y, model(x))
+    y.mean().backward()
+    assert aligned.grad is not None and torch.isfinite(aligned.grad).all()
+
+
 def test_pyramid_round_trip():
     """Verify that the two detail bands recover the original when added to the expanded base."""
     model = RealSRRCAN(channels=16, num_rg=1, num_rcab=1)

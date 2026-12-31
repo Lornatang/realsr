@@ -2,14 +2,64 @@
 
 ## Datasets
 
-Use the prepared LR and HR images from the same capture. Each HR dimension must equal its LR counterpart
-multiplied by the requested scale. The loader checks image dimensions before cropping. It never creates a
-synthetic LR training image or silently resizes a mismatched target.
+### RealSR V1
+
+The three training recipes use [RealSR V1](https://github.com/csjcai/RealSR#dataset), the release
+used in the [ICCV 2019 paper](https://csjcai.github.io/papers/RealSR.pdf). Table 1 gives the number
+of pairs per camera and scale. Section 5 holds out 15 pairs per camera at each scale. The archive
+contains 204 training scenes, with different numbers of usable pairs at each scale.
+
+| Scale | Canon Train | Nikon Train | Total Train | Total Test |
+| --- | ---: | ---: | ---: | ---: |
+| 2× | 71 | 82 | 153 | 30 |
+| 3× | 102 | 102 | 204 | 30 |
+| 4× | 71 | 77 | 148 | 30 |
+
+Download [RealSR (ICCV2019).tar.gz](https://drive.google.com/file/d/1gKnm9BdgyqISCTDAbGbpVitT-QII_unw/view).
+The archive has SHA-256 `7703a18501a0cd0f9ac079ced1267a2af3b91a636efc800416da3615da098abf`.
+Run these commands from the repository root, adjusting the archive path as needed.
+
+```bash
+mkdir -p datasets
+tar -xzf "$HOME/Downloads/RealSR (ICCV2019).tar.gz" -C datasets
+realsr train --config realsr-rcan-x4
+```
+
+The loader pairs images by camera and scene number in the selected scale directory.
+Keep the original names and capitalization. For example, the 4× recipe reads these paths.
+
+```text
+datasets/RealSR (ICCV2019)/
+├── Canon/Train/4/
+│   ├── Canon_001_LR4.png
+│   └── Canon_001_HR.png
+└── Nikon/Train/4/
+    ├── Nikon_039_LR4.png
+    └── Nikon_039_HR.png
+```
+
+V1 stores each LR capture on the HR pixel grid. The optical scale selects the files and the model.
+The loader takes the same 192 × 192 crop from each side, and the network skips its initial enlargement.
+For a direct call on a registered V1 tensor, use `model(lr, same_size=True)`. Prediction on an ordinary
+low-resolution photograph still enlarges it by the model's scale.
+The packaged recipes check the total number of training pairs for the selected scale. Only `Train`
+supplies optimizer updates. The separate `Test` folders are available for explicit evaluation.
+
+```bash
+realsr train --config realsr-rcan-x4 --train-dataset "/data/RealSR (ICCV2019)"
+realsr evaluate --config realsr-rcan-x4 --datasets "/data/RealSR (ICCV2019)"
+```
+
+Training uses the project's RealSR-RCAN architecture, loss and epoch schedule. The default
+validation and standalone benchmark remain on the pinned RealSR V3 test split. Treat its scores
+as validation results when selecting checkpoints. Report V1 and V3 separately because their
+test sets can include the same scenes. The README table reports the released weights.
 
 ### Local images
 
-The standard layout for a training and evaluation root is shown below for 4×. Repeat the structure under
-`x2` and `x3` for other scales. Files on both sides must have identical basenames, including the extension.
+For custom pairs with smaller LR images, each HR dimension must equal the corresponding LR
+dimension multiplied by the scale. The loader checks both axes before cropping. The 4× example
+below uses identical filenames, including extensions, on both sides. Repeat it under `x2` and `x3`.
 
 ```text
 datasets/RealSR_V3/
@@ -26,17 +76,23 @@ for `test`. Use unique filenames across cameras. The loader selects a combined s
 camera folders. Existing patches from the original preparation scripts also work if their dimensions and
 filenames match. No preprocessing script is required.
 
-```bash
-realsr train --config realsr-rcan-x4 --train-dataset ./data/RealSR_V3
-realsr evaluate --config realsr-rcan-x4 --datasets ./data/RealSR_V3
+To train on this layout, replace the entire `data.train` mapping in a copy of the recipe. Set
+`expected_count` to your pair count or omit it to accept any count that fills a batch.
+
+```yaml
+data:
+  train:
+    dataset: ./datasets/RealSR_V3
+    split: train
 ```
 
-The training override changes only the training source and clears its revision. To use local data for
-validation too, change `evaluation.benchmarks` in a copy of the [recipe](../realsr/configs/realsr-rcan-x4.yaml).
+The `--train-dataset` override changes the training root and clears its revision. It retains the
+configured split and count. To use local data for validation, change `evaluation.benchmarks` in
+the [recipe](../realsr/configs/realsr-rcan-x4.yaml).
 
 ### Parquet
 
-A Hub repository ID or local snapshot root can be used for either split. For scale 3, the reader prefers
+A Hub repository ID or local snapshot root can supply scaled pairs for either split. For scale 3, the reader prefers
 `data/train-x3.parquet` or `data/test-x3.parquet`. It also supports complete numbered splits such as
 `data/train-00000-of-00002.parquet` and `data/train-00001-of-00002.parquet`, filtered by the integer scale.
 Parquet takes precedence over loose files under the same root.
@@ -50,8 +106,7 @@ Parquet takes precedence over loose files under the same root.
 
 The [RealSR V3 snapshot](https://huggingface.co/datasets/ChangyuLiu/RealSR/tree/3a2afb9d842eb6020afbe5764c544fb751e01671)
 also includes a `camera` column. It provides only the test split. The recipes use its 100 registered pairs
-per scale for validation. Supply separate training data from the [dataset project](https://github.com/csjcai/RealSR)
-in one of the formats above. For a custom split, edit the source and optional per-scale `expected_count`.
+per scale for validation. For a custom split, edit the source and optional per-scale `expected_count`.
 Omit `revision` for local snapshots. Hub snapshots can be pinned by commit.
 
 ```yaml
@@ -114,7 +169,8 @@ or initialization. For a legacy `state_dict` without a recognized digest, specif
 
 ## Evaluation protocol
 
-The network first enlarges RGB input with nearest-neighbor interpolation. It pads the right and bottom
+For V3 and smaller LR inputs, the network first enlarges RGB input with nearest-neighbor interpolation.
+For V1 camera folders, the input already has the target size. The network pads the right and bottom
 edges by replication as needed for 4× pixel unshuffle, then crops the reconstruction to the requested
 size. The full RCAN trunk sees the entire image. Pixel kernels and SSIM are evaluated in overlapping
 strips with enough context for their local filters. Explicit `predict --tile-size` also partitions the

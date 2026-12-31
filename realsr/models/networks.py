@@ -256,21 +256,22 @@ class RealSRRCAN(nn.Module):
         self.branch2 = _ApplyPerPixelKernels(channels // 4, channels)
         self.branch3 = _ApplyPerPixelKernels(channels, channels)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Upscale an NCHW RGB batch and return the exact requested extent in [0, 1].
+    def forward(self, x: torch.Tensor, *, same_size: bool = False) -> torch.Tensor:
+        """Reconstruct an RGB batch on the target grid.
 
         Args:
             x (torch.Tensor): Floating-point low-resolution images with values in [0, 1].
+            same_size (bool, optional): Skip enlargement for V1 inputs already registered at HR resolution.
 
         Returns:
-            torch.Tensor: Reconstructed images of shape (N, 3, H × scale, W × scale) clipped to [0, 1].
+            torch.Tensor: RGB predictions in [0, 1] at input size for V1 or at the model's usual scale.
 
         Raises:
             ValueError: If the input is empty or is not a floating-point NCHW RGB batch.
         """
         if x.ndim != 4 or x.size(1) != 3 or min(x.shape) <= 0 or not x.is_floating_point():
             raise ValueError("Expected a nonempty NCHW batch of floating-point RGB images")
-        image = F.interpolate(x, scale_factor=self.upscale_factor, mode="nearest")
+        image = x if same_size else F.interpolate(x, scale_factor=self.upscale_factor, mode="nearest")
         height, width = image.shape[-2:]
         # Pixel unshuffle always uses four, even for 2x and 3x models.
         if height % 4 or width % 4:

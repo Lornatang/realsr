@@ -9,8 +9,9 @@ model:
 
 data:
   train:
-    dataset: ./datasets/RealSR_V3
+    dataset: ./datasets/RealSR (ICCV2019)
     split: train
+    expected_count: 204
   patch_size: 192
   batch_size: 16
   workers: 4

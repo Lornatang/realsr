@@ -143,6 +143,44 @@ def test_local_pair_by_name(tmp_path, camera):
         PairedImageDataset(source, 3)
 
 
+@pytest.mark.parametrize("scale", [2, 3, 4])
+def test_paper_pairs_keep_the_registered_grid(tmp_path, scale):
+    """Match the original archive by camera, split and scale, keeping equal-sized crops.
+
+    Args:
+        tmp_path (Path): Temporary root for an unmodified archive layout.
+        scale (int): Camera scale, independent of the stored pixel dimensions.
+    """
+    cfg = load_config(f"realsr-rcan-x{scale}")
+    source = replace(cfg.data.train, dataset=str(tmp_path), expected_count=2)
+    image = np.random.default_rng(7).integers(0, 200, (205, 221, 3), dtype=np.uint8)
+    for camera in ("Canon", "Nikon"):
+        for split, offset in (("Train", 1), ("Test", 2)):
+            root = Path(tmp_path, camera, split, str(scale))
+            root.mkdir(parents=True)
+            assert cv2.imwrite(str(Path(root, f"{camera}_001_LR{scale}.png")), image)
+            assert cv2.imwrite(str(Path(root, f"{camera}_001_HR.png")), image + offset)
+    cfg = replace(cfg, data=replace(cfg.data, train=source, batch_size=2, workers=0))
+    training = TrainingDataset(cfg)
+    assert training.names == ["Canon_001.png", "Nikon_001.png"]
+    assert training.metadata["scale"] == scale
+    for i in range(2):
+        pair = training[i]
+        assert pair["lr"].shape == pair["gt"].shape == (3, 192, 192)
+        torch.testing.assert_close(pair["lr"] + 1, pair["gt"])
+    test = PairedImageDataset(replace(source, split="test"), scale)[0]
+    assert test["lr"].shape == (3, 205, 221)
+    torch.testing.assert_close(test["lr"] + 2 / 255, test["gt"])
+
+    lr = Path(tmp_path, "Nikon", "Train", str(scale), f"Nikon_001_LR{scale}.png")
+    assert cv2.imwrite(str(lr), image[:-1])
+    with pytest.raises(ValueError, match="size mismatch"):
+        TrainingDataset(cfg)[1]
+    lr.unlink()
+    with pytest.raises(ValueError, match="matching"):
+        TrainingDataset(cfg)
+
+
 def test_augmentation_preserves_correspondence(sample_config):
     """Use a single spatial transform per real pair and reproduce it independently of read order.
 

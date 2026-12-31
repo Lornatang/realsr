@@ -68,7 +68,7 @@ def evaluate_batches(
         for batch in loader:
             lr = batch["lr"].to(device, non_blocking=True)
             gt = batch["gt"].to(device, non_blocking=True)
-            sr = model(lr)
+            sr = model(lr, same_size=lr.shape[-2:] == gt.shape[-2:])
             scores = compute_psnr_ssim(sr, gt, scale, y_only=config.evaluation.y_only)
             totals[:-1] += torch.stack(scores).sum(dim=1, dtype=torch.float64)
             count += len(sr)

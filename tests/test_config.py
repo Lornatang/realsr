@@ -20,18 +20,19 @@ import yaml
 from realsr.config import DatasetSource, EvaluationConfig, ModelConfig, load_config
 
 
-@pytest.mark.parametrize("scale", [2, 3, 4])
-def test_scale_recipes(scale):
-    """Keep one paired-data recipe per network and pin the RealSR test snapshot.
+@pytest.mark.parametrize("scale,count", [(2, 153), (3, 204), (4, 148)])
+def test_scale_recipes(scale, count):
+    """Train on the paper's RealSR pairs and keep the pinned V3 benchmark.
 
     Args:
         scale (int): Magnification of the packaged recipe.
+        count (int): Training pairs from both cameras at this scale.
     """
     cfg = load_config(f"realsr-rcan-x{scale}")
     assert cfg.name == f"realsr-rcan-x{scale}"
     assert cfg.model == ModelConfig(upscale_factor=scale)
     assert (cfg.model.channels, cfg.model.num_rg, cfg.model.num_rcab, cfg.model.reduction) == (64, 10, 20, 16)
-    assert cfg.data.train.split == "train"
+    assert cfg.data.train == DatasetSource("./datasets/RealSR (ICCV2019)", "train", expected_count=count)
     assert cfg.data.patch_size == 192 and cfg.data.patch_size % scale == 0
     assert cfg.data.batch_size == 16
     assert cfg.train.epochs == 1000 and cfg.train.ema_decay == 0.99998
