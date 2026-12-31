@@ -84,24 +84,13 @@ def main(argv: list[str] | None = None) -> None:
     elif args.task == "evaluate":
         from .engine.evaluator import evaluate
 
-        scores = evaluate(
-            args.config,
-            weights=args.weights,
-            device=args.device,
-            output=args.output,
-            datasets=args.datasets,
-        )
+        scores = evaluate(args.config, weights=args.weights, device=args.device, output=args.output, datasets=args.datasets)
         print(json.dumps(scores, indent=2))
     else:
         from .engine.predictor import Predictor
 
         predictor = Predictor(
-            args.weights,
-            args.device,
-            scale=args.scale,
-            batch_size=args.batch_size,
-            tile_size=args.tile_size,
-            tile_overlap=args.tile_overlap,
+            args.weights, args.device, scale=args.scale, batch_size=args.batch_size, tile_size=args.tile_size, tile_overlap=args.tile_overlap
         )
         predictor.predict(args.input, args.output)
         print(args.output)

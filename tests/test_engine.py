@@ -329,11 +329,7 @@ def test_validation_and_selected_weights(sample_config, tmp_path, monkeypatch):
         tmp_path (Path): Temporary directory for this experiment.
         monkeypatch (pytest.MonkeyPatch): Scope patches and restore the original behavior after the test.
     """
-    cfg = replace(
-        sample_config,
-        train=replace(sample_config.train, epochs=2),
-        evaluation=replace(sample_config.evaluation, selection_metric="ssim"),
-    )
+    cfg = replace(sample_config, train=replace(sample_config.train, epochs=2), evaluation=replace(sample_config.evaluation, selection_metric="ssim"))
     values = iter([(23, 0.94), (20, 0.98)])
 
     def scores(*args, **kwargs):

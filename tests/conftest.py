@@ -80,13 +80,7 @@ def make_image_pair(name="a.png", scale=2, value=127, lr_size=(16, 20), lr_image
         lr_image = np.full((height, width, 3), value, np.uint8)
     if gt_image is None:
         gt_image = np.full((height * scale, width * scale, 3), value, np.uint8)
-    return {
-        "filename": name,
-        "scale": scale,
-        "degradation": "real_capture",
-        "lr": encode_image(lr_image),
-        "gt": encode_image(gt_image),
-    }
+    return {"filename": name, "scale": scale, "degradation": "real_capture", "lr": encode_image(lr_image), "gt": encode_image(gt_image)}
 
 
 @pytest.fixture

@@ -94,8 +94,7 @@ class _ResidualGroup(nn.Module):
         """
         super().__init__()
         self.residual_group = nn.Sequential(
-            *(_ResidualChannelAttentionBlock(channels, reduction) for _ in range(num_rcab)),
-            nn.Conv2d(channels, channels, 3, padding=1),
+            *(_ResidualChannelAttentionBlock(channels, reduction) for _ in range(num_rcab)), nn.Conv2d(channels, channels, 3, padding=1)
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
