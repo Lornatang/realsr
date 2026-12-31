@@ -130,6 +130,9 @@ dmypy.json
 .DS_Store
 
 # Program run create directory.
-data
-results
-samples
+/datasets/*
+!/datasets/.gitkeep
+/results/
+.ruff_cache/
+/data/
+/samples/

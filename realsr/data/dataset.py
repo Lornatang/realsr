@@ -1,0 +1,270 @@
+# Copyright Larry. All Rights Reserved.
+# Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
+import hashlib
+import random
+import re
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import torch
+from datasets.arrow_dataset import Dataset as ArrowDataset
+from huggingface_hub import snapshot_download
+from torch.utils.data import DataLoader, Dataset, DistributedSampler
+
+from realsr.config import SUPPORTED_SCALES, Config, DatasetSource
+from realsr.utils.image import IMAGE_SUFFIXES, bgr_to_tensor
+
+
+def _image_pairs(root: Path, split: str, scale: int) -> list[tuple[Path, Path]]:
+    """Match local LR/HR files by exact filename, allowing one directory per camera.
+
+    Args:
+        root: Dataset root containing split directories or Canon and Nikon subdirectories.
+        split: Training or test partition.
+        scale: Requested magnification.
+
+    Returns:
+        Matching paths in stable camera and filename order.
+    """
+    folder = Path(root, split, f"x{scale}")
+    folders = [folder] if folder.is_dir() else [Path(root, camera, split, f"x{scale}") for camera in ("Canon", "Nikon")]
+    pairs: list[tuple[Path, Path]] = []
+    for path in folders:
+        if not path.is_dir():
+            continue
+        lr_dir, hr_dir = Path(path, "LR"), Path(path, "HR")
+        lr, hr = ({p.name for p in side.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES} for side in (lr_dir, hr_dir))
+        if not lr or lr != hr:
+            raise ValueError(f"Expected matching nonempty LR/HR folders at {path}, unmatched names: {sorted(lr ^ hr)[:5]}")
+        pairs.extend((Path(lr_dir, name), Path(hr_dir, name)) for name in sorted(lr))
+    if not pairs:
+        raise FileNotFoundError(f"No paired LR/HR directories at {folder} or Parquet files under {root}/data")
+    return pairs
+
+
+def _read_parquet(paths: list[Path], source: DatasetSource, scale: int) -> ArrowDataset:
+    """Read embedded image pairs from one scale shard or a complete numbered split.
+
+    Args:
+        paths: Ordered local shard paths.
+        source: Split name and required degradation.
+        scale: Scale to select from a mixed split.
+
+    Returns:
+        A memory-mapped dataset containing just the selected pairs.
+    """
+    columns = ["filename", "lr", "gt", "scale", "degradation"]
+    single_scale = paths[0].name == f"{source.split}-x{scale}.parquet"
+    for index, path in enumerate(paths):
+        if not single_scale and path.name != f"{source.split}-{index:05d}-of-{len(paths):05d}.parquet":
+            raise ValueError(f"Incomplete or inconsistent shard set at {path}")
+        schema = pq.read_schema(path)
+        if missing := set(columns).difference(schema.names):
+            raise ValueError(f"{path} missing columns: {sorted(missing)}")
+        if not pa.types.is_integer(schema.field("scale").type):
+            raise ValueError(f"Expected integer scale in {path}")
+        for side in ("lr", "gt"):
+            cell = schema.field(side).type
+            if not pa.types.is_struct(cell) or cell.get_field_index("bytes") < 0:
+                raise ValueError(f"Expected embedded {side}.bytes in {path}")
+    rows = ArrowDataset.from_parquet([str(p) for p in paths], split=source.split, columns=columns, batch_size=8)
+    factors = rows.data.column("scale").to_pylist()
+    methods = rows.data.column("degradation").to_pylist()
+    indices = [i for i, factor in enumerate(factors) if factor == scale]
+    if single_scale and len(indices) != len(rows):
+        raise ValueError(f"Unexpected scale in {paths[0]}")
+    if any(methods[i] != source.degradation for i in indices):
+        raise ValueError(f"{source.name} x{scale} requires {source.degradation} degradation")
+    # Keep encoded bytes on disk and avoid a PIL decode in each worker.
+    return rows.select(indices).with_format("arrow")
+
+
+class PairedImageDataset(Dataset):
+    """Read registered camera pairs without synthesizing low-resolution images."""
+
+    def __init__(self, source: DatasetSource, scale: int):
+        """Resolve the selected split and validate its identities and count."""
+        if type(scale) is not int or scale not in SUPPORTED_SCALES:
+            raise ValueError(f"Unsupported scale: {scale}")
+        self.scale = scale
+        root = Path(source.dataset)
+        split = source.split
+        shard = f"{split}-x{scale}.parquet"
+        numbered = f"{split}-[0-9]*-of-*.parquet"
+        revision = None
+        if not root.is_dir():
+            if not re.fullmatch(r"[\w.-]+/[\w.-]+", source.dataset):
+                raise FileNotFoundError(f"Dataset directory not found: {root}")
+            root = Path(
+                snapshot_download(source.dataset, repo_type="dataset", revision=source.revision, allow_patterns=[f"data/{shard}", f"data/{numbered}"])
+            )
+            revision = root.name
+        elif source.revision is not None:
+            raise ValueError("Omit revision for local datasets")
+        folder = Path(root, "data")
+        paths = [Path(folder, shard)] if Path(folder, shard).is_file() else sorted(folder.glob(numbered))
+        self.rows: ArrowDataset | None = None
+        self.paths: list[tuple[Path, Path]] = []
+        if paths:
+            self.rows = _read_parquet(paths, source, scale)
+            self.names = self.rows["filename"].to_pylist()
+        else:
+            self.paths = _image_pairs(root, split, scale)
+            self.names = [lr.name for lr, _ in self.paths]
+            paths = [path for pair in self.paths for path in pair]
+        if not self.names or (source.expected_count is not None and len(self) != source.expected_count):
+            raise ValueError(f"{source.name} x{scale} expected {source.expected_count or 'at least one'} pairs, found {len(self)}")
+        if any(
+            not isinstance(n, str) or Path(n).name != n or "\\" in n or ":" in n or Path(n).suffix.lower() not in IMAGE_SUFFIXES for n in self.names
+        ):
+            raise ValueError(f"Invalid image filename in {root}")
+        if len(set(map(str.casefold, self.names))) != len(self.names):
+            raise ValueError(f"Duplicate filename in {source.name} x{scale}")
+        digests = {}
+        for path in paths:
+            with path.open("rb") as file:
+                digests[path.relative_to(root).as_posix()] = hashlib.file_digest(file, "sha256").hexdigest()
+        self.metadata: dict = {
+            "dataset": source.dataset,
+            "revision": revision,
+            "split": split,
+            "scale": scale,
+            "num_images": len(self),
+            "sha256": digests,
+        }
+
+    def __len__(self) -> int:
+        """Return the number of registered pairs for this scale."""
+        return len(self.names)
+
+    def _encoded_pair(self, index: int) -> tuple[bytes, bytes]:
+        """Retrieve both encoded images from the same row or filename."""
+        if self.rows is None:
+            lr, gt = self.paths[index]
+            return lr.read_bytes(), gt.read_bytes()
+        row = self.rows[index]
+        lr_bytes, gt_bytes = (row.column(side)[0].as_py() for side in ("lr", "gt"))
+        if not lr_bytes or not gt_bytes or not lr_bytes["bytes"] or not gt_bytes["bytes"]:
+            raise ValueError(f"Missing image bytes for {self.names[index]}")
+        return lr_bytes["bytes"], gt_bytes["bytes"]
+
+    def fingerprints(self) -> set[str]:
+        """Identify exact encoded image reuse across training and validation."""
+        if self.rows is None:
+            return set(self.metadata["sha256"].values())
+        return {hashlib.sha256(blob).hexdigest() for i in range(len(self)) for blob in self._encoded_pair(i)}
+
+    def _decode_pair(self, index: int) -> tuple[np.ndarray, np.ndarray]:
+        """Decode BGR images and validate both axes before cropping or scoring."""
+        blobs = self._encoded_pair(index)
+        if not all(blobs):
+            raise ValueError(f"Empty image for {self.names[index]}")
+        lr, gt = (cv2.imdecode(np.frombuffer(blob, np.uint8), cv2.IMREAD_COLOR) for blob in blobs)
+        if lr is None or gt is None:
+            raise ValueError(f"Cannot decode image pair: {self.names[index]}")
+        if gt.shape[:2] != tuple(side * self.scale for side in lr.shape[:2]):
+            raise ValueError(f"Image size mismatch at x{self.scale}: {self.names[index]}")
+        return lr, gt
+
+    def __getitem__(self, index: int) -> dict:
+        """Return a full normalized RGB pair for evaluation."""
+        lr, gt = self._decode_pair(index)
+        return {"lr": bgr_to_tensor(lr), "gt": bgr_to_tensor(gt), "name": self.names[index]}
+
+
+class TrainingDataset(PairedImageDataset):
+    """Draw deterministic aligned LR and HR crops for each epoch."""
+
+    def __init__(self, config: Config):
+        """Initialize sample-based randomness shared by persistent workers."""
+        super().__init__(config.data.train, config.model.upscale_factor)
+        if len(self) < config.data.batch_size:
+            raise ValueError("Training images must fill at least one global batch")
+        self.size = config.data.patch_size // self.scale
+        self.seed = config.train.seed
+        self.epoch = torch.zeros((), dtype=torch.long)
+        if config.data.workers:
+            self.epoch.share_memory_()
+
+    def __getitem__(self, index: int) -> dict:
+        """Apply one crop, rotation and reflection to both sides of a pair."""
+        name = self.names[index]
+        lr, gt = self._decode_pair(index)
+        if min(lr.shape[:2]) < self.size:
+            raise ValueError(f"Image is smaller than the requested training patch: {name}")
+        rng = random.Random(f"{self.seed}:{int(self.epoch)}:{name}")
+        y, x = (rng.randint(0, side - self.size) for side in lr.shape[:2])
+        turns, flip = rng.randrange(4), rng.randrange(2)
+
+        def transform(image: np.ndarray, factor: int) -> torch.Tensor:
+            """Transform a crop in the coordinate system of its source image."""
+            patch = image[y * factor : (y + self.size) * factor, x * factor : (x + self.size) * factor]
+            patch = np.rot90(patch, turns)
+            return bgr_to_tensor(patch[:, ::-1] if flip else patch, normalize=False)
+
+        return {"lr": transform(lr, 1), "gt": transform(gt, self.scale), "name": name}
+
+
+def _initialize_worker(worker_id: int) -> None:
+    """Limit CPU threads in loader workers."""
+    cv2.setNumThreads(1)
+    torch.set_num_threads(1)
+
+
+def build_training_data(
+    config: Config, device: torch.device, *, rank: int = 0, world_size: int = 1
+) -> tuple[DataLoader, dict[str, DataLoader], dict]:
+    """Build sharded training and full-image validation loaders.
+
+    Args:
+        config: Recipe defining the data sources and global batch.
+        device: Rank-local device.
+        rank: Process index.
+        world_size: Number of processes sharing a global batch.
+
+    Returns:
+        Training loader, disjoint validation loaders and data provenance for resume checks.
+    """
+    data = config.data
+    if not 0 <= rank < world_size or data.batch_size % world_size:
+        raise ValueError("Use a valid rank and a global batch_size divisible by world_size")
+    dataset = TrainingDataset(config)
+    pin = device.type == "cuda"
+    sampler: DistributedSampler[dict] = DistributedSampler(dataset, world_size, rank, shuffle=True, seed=config.train.seed, drop_last=True)
+    training = DataLoader(
+        dataset,
+        batch_size=data.batch_size // world_size,
+        sampler=sampler,
+        num_workers=data.workers,
+        persistent_workers=data.workers > 0,
+        prefetch_factor=data.prefetch_factor if data.workers else None,
+        multiprocessing_context="spawn" if data.workers else None,
+        generator=torch.Generator().manual_seed(config.train.seed + rank),
+        pin_memory=pin,
+        drop_last=True,
+        worker_init_fn=_initialize_worker,
+    )
+    validation, benchmarks = {}, {}
+    originals = dataset.fingerprints()
+    for source in config.evaluation.benchmarks:
+        pairs = PairedImageDataset(source, config.model.upscale_factor)
+        if originals.intersection(pairs.fingerprints()):
+            raise ValueError(f"Training images overlap with {source.name}")
+        benchmarks[source.name] = pairs.metadata
+        # RealSR images vary in size. Stream them instead of caching decoded full frames on every rank.
+        validation[source.name] = DataLoader(pairs, batch_size=1, sampler=range(rank, len(pairs), world_size), pin_memory=pin)
+    return training, validation, {"train": dataset.metadata, "benchmarks": benchmarks}

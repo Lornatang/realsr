@@ -1,0 +1,22 @@
+name: Pretrained weights and data
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: "1"
+      REALSR_RELEASE_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --group uv
+      - run: uv sync --locked --no-dev --group test --extra data --extra cpu
+      - run: uv run --no-sync python -m pytest -q tests/test_release.py

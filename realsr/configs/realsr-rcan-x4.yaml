@@ -1,0 +1,45 @@
+model:
+  upscale_factor: 4
+  in_channels: 3
+  channels: 64
+  reduction: 16
+  num_rg: 10
+  num_rcab: 20
+  initial_weights: null
+
+data:
+  train:
+    dataset: ./datasets/RealSR_V3
+    split: train
+  patch_size: 192
+  batch_size: 16
+  workers: 4
+  prefetch_factor: 2
+
+train:
+  epochs: 1000
+  seed: 0
+  ema_decay: 0.99998
+  amp: true
+  log_interval: 100
+
+optimizer:
+  lr: 0.0001
+  betas: [0.9, 0.999]
+  eps: 1.0e-8
+  weight_decay: 0.0
+  step_size: 200
+  gamma: 0.5
+
+loss:
+  pixel: 1.0
+
+evaluation:
+  selection_metric: psnr
+  y_only: true
+  benchmarks:
+    - dataset: ChangyuLiu/RealSR
+      split: test
+      revision: 3a2afb9d842eb6020afbe5764c544fb751e01671
+      degradation: real_capture
+      expected_count: 100

@@ -1,0 +1,138 @@
+# Copyright Larry. All Rights Reserved.
+# Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
+from dataclasses import replace
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+import torch
+from conftest import make_image_pair, write_shard
+
+from realsr.config import DatasetSource, load_config
+from realsr.data.dataset import PairedImageDataset, TrainingDataset, build_training_data
+
+
+def test_real_capture_shard_selection(monkeypatch, tmp_path):
+    """Request only the pinned scale and avoid reading unrelated training or test scales."""
+    cfg = load_config("realsr-rcan-x3")
+    source = cfg.evaluation.benchmarks[0]
+    write_shard(tmp_path, [make_image_pair(scale=3)], "test-x3.parquet")
+    write_shard(tmp_path, [{"invalid": True}], "test-x4.parquet")
+
+    def snapshot(dataset, *, repo_type, revision, allow_patterns):
+        """Check remote access before returning the local mock snapshot."""
+        assert (dataset, repo_type, revision) == ("ChangyuLiu/RealSR", "dataset", source.revision)
+        assert "data/test-x3.parquet" in allow_patterns
+        assert "data/test-x4.parquet" not in allow_patterns
+        return str(tmp_path)
+
+    monkeypatch.setattr("realsr.data.dataset.snapshot_download", snapshot)
+    with pytest.raises(ValueError, match="expected 100"):
+        PairedImageDataset(source, 3)
+    ds = PairedImageDataset(replace(source, expected_count=1), 3)
+    assert ds.metadata["revision"] == tmp_path.name
+    assert list(ds.metadata["sha256"]) == ["data/test-x3.parquet"]
+    assert ds[0]["gt"].shape == (3, 48, 60)
+
+
+def test_mixed_scale_numbered_shards(tmp_path):
+    """Select rows across shards and correctly map nonconsecutive row indices."""
+    write_shard(tmp_path, [make_image_pair("b.png", 2), make_image_pair("a.png", 3)], "test-00000-of-00002.parquet")
+    source = DatasetSource(str(tmp_path))
+    with pytest.raises(ValueError, match="Incomplete"):
+        PairedImageDataset(source, 3)
+    write_shard(tmp_path, [make_image_pair("a.png", 2), make_image_pair("b.png", 3, value=1)], "test-00001-of-00002.parquet")
+    pairs = PairedImageDataset(source, 3)
+    assert pairs.names == ["a.png", "b.png"]
+    assert pairs[1]["lr"].shape == (3, 16, 20) and pairs[1]["lr"][0, 0, 0].item() == pytest.approx(1 / 255)
+
+
+@pytest.mark.parametrize(
+    "update,error",
+    [
+        ({"scale": 4}, "Unexpected scale"),
+        ({"degradation": "bicubic"}, "degradation"),
+        ({"filename": "../bad.png"}, "filename"),
+        ({"filename": "a\\b.png"}, "filename"),
+        ({"filename": "unsafe.jpg:alternate.png"}, "filename"),
+        ({"scale": 2.0}, "integer scale"),
+        ({"lr": "elsewhere.png"}, "embedded lr"),
+    ],
+)
+def test_reject_invalid_shard(tmp_path, update, error):
+    """Reject inconsistent metadata before inference and saving."""
+    write_shard(tmp_path, [make_image_pair() | update], "test-x2.parquet")
+    with pytest.raises(ValueError, match=error):
+        PairedImageDataset(DatasetSource(str(tmp_path)), 2)
+
+
+def test_duplicate_and_invalid_target(tmp_path):
+    """Reject duplicate targets across case-insensitive filesystems and misaligned images."""
+    source = DatasetSource(str(tmp_path))
+    write_shard(tmp_path, [make_image_pair("a.png"), make_image_pair("A.png")])
+    with pytest.raises(ValueError, match="Duplicate"):
+        PairedImageDataset(source, 2)
+    write_shard(tmp_path, [make_image_pair(gt_image=np.zeros((32, 39, 3), dtype=np.uint8))])
+    with pytest.raises(ValueError, match="size mismatch"):
+        PairedImageDataset(source, 2)[0]
+
+
+@pytest.mark.parametrize("camera", ["", "Nikon"])
+def test_local_pair_by_name(tmp_path, camera):
+    """Match filenames even if source and target were created in opposite orders."""
+    for side, factor in (("LR", 1), ("HR", 3)):
+        root = Path(tmp_path, camera, "train", "x3", side)
+        root.mkdir(parents=True)
+        for v in (21, 61) if side == "LR" else (61, 21):
+            assert cv2.imwrite(str(Path(root, f"Nikon_{v}.png")), np.full((9 * factor, 11 * factor, 3), v, np.uint8))
+    source = DatasetSource(str(tmp_path), "train")
+    dataset = PairedImageDataset(source, 3)
+    assert len(dataset) == 2 and len(dataset.fingerprints()) == 4
+    for i in range(len(dataset)):
+        pair = dataset[i]
+        assert pair["gt"].shape == (3, 27, 33)
+        assert pair["gt"][0, 0, 0] == pair["lr"][0, 0, 0]
+    Path(tmp_path, camera, "train", "x3", "LR", "Nikon_61.png").unlink()
+    with pytest.raises(ValueError, match="matching"):
+        PairedImageDataset(source, 3)
+
+
+def test_augmentation_preserves_correspondence(sample_config):
+    """Use a single spatial transform per real pair and reproduce it independently of read order."""
+    data = TrainingDataset(sample_config)
+    first = data[1]
+    assert first["lr"].shape == (3, 8, 8)
+    assert first["lr"].dtype == first["gt"].dtype == torch.uint8
+    for epoch in (0, 1, 2, 0):
+        data.epoch.fill_(epoch)
+        pair = data[1]
+        torch.testing.assert_close(pair["gt"], pair["lr"].repeat_interleave(2, 1).repeat_interleave(2, 2))
+        assert torch.equal(pair["gt"], first["gt"]) == (epoch == 0)
+
+
+def test_partitions_and_training_overlap(sample_config):
+    """Partition validation without duplicates and detect reused images across splits."""
+    cpu = torch.device("cpu")
+    cfg = sample_config
+    loaders = [build_training_data(cfg, cpu, rank=i, world_size=2) for i in (0, 1)]
+    assert [len(validation["A"]) for _, validation, _ in loaders] == [1, 0]
+    assert [len(validation["B"]) for _, validation, _ in loaders] == [1, 1]
+    assert loaders[0][2] == loaders[1][2]
+    with pytest.raises(ValueError, match="divisible"):
+        build_training_data(cfg, cpu, world_size=3)
+    with pytest.raises(ValueError, match="overlap"):
+        build_training_data(replace(cfg, evaluation=replace(cfg.evaluation, benchmarks=(cfg.data.train,))), cpu)
+    with pytest.raises(ValueError, match="smaller"):
+        TrainingDataset(replace(cfg, data=replace(cfg.data, patch_size=192)))[0]

@@ -1,154 +1,118 @@
-# RealSR-PyTorch
+# RealSR
 
-## Overview
+Upscale RGB photographs by 2×, 3× or 4× with RealSR-RCAN in PyTorch. Each scale has its own
+[pretrained weights](#pretrained-weights) and [training recipe](realsr/configs/). The model predicts
+a separate 5 × 5 filter for each pixel and color channel at three levels of a Laplacian pyramid.
 
-This repository contains an op-for-op PyTorch reimplementation
-of [Toward Real-World Single Image Super-Resolution: A New Benchmark and A New Model](https://openaccess.thecvf.com/content_ICCV_2019/papers/Cai_Toward_Real-World_Single_Image_Super-Resolution_A_New_Benchmark_and_a_ICCV_2019_paper.pdf)
-.
+[Prediction](#quick-start) · [Evaluation](#evaluate) · [Training](#train) ·
+[Experiments](docs/experiments.md) · [Development](CONTRIBUTING.md)
 
-## Table of contents
+## Quick start
 
-- [RealSR-PyTorch](#realsr-pytorch)
-    - [Overview](#overview)
-    - [Table of contents](#table-of-contents)
-    - [Download weights](#download-weights)
-    - [Download datasets](#download-datasets)
-    - [How Test and Train](#how-test-and-train)
-        - [Test](#test)
-        - [Train RealSR_RCAN model](#train-realsr_rcan-model)
-        - [Resume train RealSR_RCAN model](#resume-train-realsr_rcan-model)
-    - [Result](#result)
-    - [Contributing](#contributing)
-    - [Credit](#credit)
-        - [Toward Real-World Single Image Super-Resolution: A New Benchmark and A New Model](#toward-real-world-single-image-super-resolution-a-new-benchmark-and-a-new-model)
-
-## Download weights
-
-- [Google Driver](https://drive.google.com/drive/folders/17ju2HN7Y6pyPK2CC_AqnAfTOe9_3hCQ8?usp=sharing)
-- [Baidu Driver](https://pan.baidu.com/s/1yNs4rqIb004-NKEdKBJtYg?pwd=llot)
-
-## Download datasets
-
-Contains DIV2K, DIV8K, Flickr2K, OST, T91, Set5, Set14, BSDS100 and BSDS200, etc.
-
-- [Google Driver](https://drive.google.com/drive/folders/1A6lzGeQrFMxPqJehK9s37ce-tPDj20mD?usp=sharing)
-- [Baidu Driver](https://pan.baidu.com/s/1o-8Ty_7q6DiS3ykLU09IVg?pwd=llot)
-
-Please refer to `README.md` in the `data` directory for the method of making a dataset.
-
-## How Test and Train
-
-Both training and testing only need to modify the `config.py` file.
-
-### Test
-
-modify the `config.py`
-
-- line 31: `model_arch_name` change to `realsr_rcan_x4`.
-- line 39: `upscale_factor` change to `4`.
-- line 41: `mode` change to `test`.
-- line 43: `exp_name` change to `RealSR_RCAN_x4-RealSR_V3`.
-- line 92: `model_weights_path` change to `./results/pretrained_models/RealSR_RCAN_x4-RealSR_V3-e52b03e4.pth.tar`.
+Use Python 3.13.x and PyTorch 2.16.0 or later. From the repository root, install the package,
+download the 4× model and upscale the bundled Nikon example.
 
 ```bash
-python3 test.py
+python -m pip install -e .
+realsr download realsr-rcan-x4
+realsr predict --input assets/nikon_lr.png --output results/nikon-x4.png
 ```
 
-### Train RealSR_RCAN model
+<table>
+<tr><th>Input (737 × 412)</th><th>Original 4× example (2948 × 1648)</th></tr>
+<tr>
+<td><img src="assets/nikon_lr.png" width="360" alt="Original Nikon photograph"></td>
+<td><img src="assets/nikon_sr.png" width="360" alt="Bundled RealSR-RCAN 4× reconstruction"></td>
+</tr>
+</table>
 
-modify the `config.py`
-
-- line 31: `model_arch_name` change to `realsr_rcan_x4`.
-- line 39: `upscale_factor` change to `4`.
-- line 41: `mode` change to `train`.
-- line 43: `exp_name` change to `RealSR_RCAN_x4-RealSR_V3`.
+The same commands work through `python -m realsr`. Device selection defaults to CUDA when available
+and CPU otherwise. Use `--device cpu` or `--device cuda:0` to choose a device.
 
 ```bash
-python3 train.py
+realsr download all
+realsr predict --scale 2 --input assets/nikon_lr.png --output results/nikon-x2.png
+realsr predict --scale 3 --input photos --output results/photos --batch-size 2
+realsr predict --scale 4 --input assets/nikon_lr.png --output results/tiled.png --tile-size 128 --tile-overlap 32
 ```
 
-### Resume train RealSR_RCAN model
+Folder prediction groups equal-sized images within each batch. Tiling processes one image at a time and
+uses 32 low-resolution pixels of context per edge by default. A tile has its own channel attention
+statistics, so it can produce slightly different results from full-image inference.
 
-modify the `config.py`
+## Pretrained weights
 
-- line 31: `model_arch_name` change to `realsr_rcan_x4`.
-- line 39: `upscale_factor` change to `4`.
-- line 41: `mode` change to `test`.
-- line 43: `exp_name` change to `RealSR_RCAN_x4-RealSR_V3`.
-- line 57: `resume_model_weights_path` change to `./results/RealSR_RCAN_x4-RealSR_V3/epoch_xxx.pth.tar`.
+The downloader uses the [original Google Drive archives][weights] and verifies the full
+[SHA-256 digest](realsr/SHA256SUMS) before publishing each file under `results/pretrained_models/`.
+It reuses verified files and leaves conflicting files untouched.
+
+| Scale | Recipe and download name | Original archive |
+| --- | --- | --- |
+| 2× | [`realsr-rcan-x2`](realsr/configs/realsr-rcan-x2.yaml) | [`RealSR_RCAN_x2-RealSR_V3-b8326cb6.pth.tar`][x2] |
+| 3× | [`realsr-rcan-x3`](realsr/configs/realsr-rcan-x3.yaml) | [`RealSR_RCAN_x3-RealSR_V3-1b181748.pth.tar`][x3] |
+| 4× | [`realsr-rcan-x4`](realsr/configs/realsr-rcan-x4.yaml) | [`RealSR_RCAN_x4-RealSR_V3-e52b03e4.pth.tar`][x4] |
+
+With `--weights`, prediction reads the scale from a training export or identifies an original archive
+by its checksum. The three networks have identical parameter shapes. Supply `--scale` for an unrecognized
+legacy `state_dict` archive from the default architecture.
+
+## Evaluate
+
+Install the data dependencies and evaluate the matching model on [ChangyuLiu/RealSR][benchmark].
+Each recipe pins the same snapshot and requests the shard for one scale. The test split contains
+50 Canon and 50 Nikon pairs per scale. Training uses a separate source.
 
 ```bash
-python3 train.py
+python -m pip install -e ".[data]"
+realsr evaluate --config realsr-rcan-x4
+realsr evaluate --config realsr-rcan-x3 --output results/eval/x3
+realsr evaluate --config realsr-rcan-x2 --weights results/best.pt --datasets ./datasets/RealSR_V3
 ```
 
-## Result
+Evaluation runs on full images in FP32, removes a border equal to the scale and reports mean per-image
+PSNR and SSIM on BT.601 luminance. `--output` saves the corresponding RGB images. See the
+[measurement protocol and historical results](docs/experiments.md#evaluation) before comparing scores.
 
-Source of original paper
-results: [https://openaccess.thecvf.com/content_ICCV_2019/papers/Cai_Toward_Real-World_Single_Image_Super-Resolution_A_New_Benchmark_and_a_ICCV_2019_paper.pdf](https://openaccess.thecvf.com/content_ICCV_2019/papers/Cai_Toward_Real-World_Single_Image_Super-Resolution_A_New_Benchmark_and_a_ICCV_2019_paper.pdf)
+## Train
 
-In the following table, the psnr value in `()` indicates the result of the project, and `-` indicates no test.
-
-|     Method     | Scale | RealSR_V3 (PSNR) | RealSR_V3 (SSIM) | 
-|:--------------:|:-----:|:----------------:|:----------------:|
-| RealSR_RCAN_x4 |   2   | 33.87(**34.15**) | 0.922(**0.913**) | 
-| RealSR_RCAN_x4 |   3   | 30.40(**31.28**) | 0.862(**0.858**) |
-| RealSR_RCAN_x4 |   4   | 28.88(**29.68**) | 0.826(**0.820**) | 
+Install the training dependencies and supply registered training pairs. The default root is
+`datasets/RealSR_V3`. In the 4× recipe, place matching filenames under `train/x4/LR` and `train/x4/HR`.
+[Camera folders and paired Parquet snapshots](docs/experiments.md#datasets) are also supported.
 
 ```bash
-# Download `RealSR_RCAN_x4-RealSR_V3-e52b03e4.pth.tar` weights to `./results/pretrained_models/RealSR_RCAN_x4-RealSR_V3-e52b03e4.pth.tar`
-# More detail see `README.md<Download weights>`
-python3 ./inference.py
+python -m pip install -e ".[train]"
+realsr train --config realsr-rcan-x4
+realsr train --config realsr-rcan-x2 --train-dataset ./data/RealSR_V3
 ```
 
-Input:
+Each run writes its recipe, data hashes, metrics, logs, portable weights and recovery checkpoint to
+`results/train/<recipe>/<timestamp>/`. Use `best.pt` for prediction and `last.pt` to resume.
+See [experiments](docs/experiments.md#training-and-resume) for initialization, distributed training and resume examples.
 
-<span align="center"><img width="2948" height="1648" src="figure/Nikon_001.png"/></span>
+## Python API
 
-Output:
+```python
+from pathlib import Path
 
-<span align="center"><img width="2948" height="1648" src="figure/SR_Nikon_001.png"/></span>
+from realsr import Predictor
 
-```text
-Build `realsr_rcan_x4` model successfully.
-Load `realsr_rcan_x4` model weights `./results/pretrained_models/RealSR_RCAN_x4-RealSR_V3-e52b03e4.pth.tar` successfully.
-SR image save to `./figure/baboon_lr.png`
+predictor = Predictor(scale=4, device="auto")
+image = predictor(Path("assets/nikon_lr.png"))  # HWC uint8 BGR
+predictor.predict("photos", "results/photos")
 ```
 
-## Contributing
+Use `RealSRRCAN` directly for floating-point NCHW RGB tensors in [0, 1].
+The package also exports `Config`, `load_config`, `train` and `evaluate`.
 
-If you find a bug, create a GitHub issue, or even better, submit a pull request. Similarly, if you have questions,
-simply post them as GitHub issues.
+## References
 
-I look forward to seeing what the community does with these models!
+- Cai et al., [Toward Real-World Single Image Super-Resolution: A New Benchmark and a New Model][paper], ICCV 2019.
+- [RealSR dataset project](https://github.com/csjcai/RealSR) and [kernel prediction implementation](https://github.com/Alan-xw/RealSR).
+- [Apache License 2.0](LICENSE) covers this code. Refer to the upstream terms for the datasets and pretrained weights.
 
-## Credit
-
-### Toward Real-World Single Image Super-Resolution: A New Benchmark and A New Model
-
-_Jianrui Cai, Hui Zeng, Hongwei Yong, Zisheng Cao, Lei Zhang_ <br>
-
-**Abstract** <br>
-Most of the existing learning-based single image superresolution (SISR) methods are trained and evaluated on simulated
-datasets, where the low-resolution (LR) images are generated by applying a simple and uniform degradation (i.e., bicubic
-downsampling) to their high-resolution (HR) counterparts. However, the degradations in real-world LR images are far more
-complicated. As a consequence, the SISR models trained on simulated data become less effective when applied to practical
-scenarios. In this paper, we build a real-world super-resolution (RealSR) dataset where paired LR-HR images on the same
-scene are captured by adjusting the focal length of a digital camera. An image registration algorithm is developed to
-progressively align the image pairs at different resolutions. Considering that the degradation kernels are naturally
-non-uniform in our dataset, we present a Laplacian pyramid based kernel prediction network (LP-KPN), which efficiently
-learns per-pixel kernels to recover the HR image. Our extensive experiments demonstrate that SISR models trained on our
-RealSR dataset deliver better visual quality with sharper edges and finer textures on real-world scenes than those
-trained on simulated datasets. Though our RealSR dataset is built by using only two cameras (Canon 5D3 and Nikon D810),
-the trained model generalizes well to other camera devices such as Sony a7II and mobile phones.
-
-[[Code]](https://github.com/jixiaozhong/RealSR) [[Paper]](https://openaccess.thecvf.com/content_ICCV_2019/papers/Cai_Toward_Real-World_Single_Image_Super-Resolution_A_New_Benchmark_and_a_ICCV_2019_paper.pdf) [[Code]](https://github.com/jaewon-lee-b/realsr)
-
-```bibtex
-@InProceedings{Ji_2020_CVPR_Workshops,
-               author = {Ji, Xiaozhong and Cao, Yun and Tai, Ying and Wang, Chengjie and Li, Jilin and Huang, Feiyue},
-               title = {Real-World Super-Resolution via Kernel Estimation and Noise Injection},
-               booktitle = {The IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) Workshops},
-               month = {June},
-               year = {2020}
-     }
-```
+[paper]: https://openaccess.thecvf.com/content_ICCV_2019/papers/Cai_Toward_Real-World_Single_Image_Super-Resolution_A_New_Benchmark_and_a_ICCV_2019_paper.pdf
+[benchmark]: https://huggingface.co/datasets/ChangyuLiu/RealSR/tree/3a2afb9d842eb6020afbe5764c544fb751e01671
+[weights]: https://drive.google.com/drive/folders/10WrsX0vpjMtWctr-GTTFNG5lYcj8vGGf
+[x2]: https://drive.google.com/file/d/1frjqToKRomk9EqwLJaSAHecsfcpWZCg7/view
+[x3]: https://drive.google.com/file/d/1dYEgEdJ5LOuldEI45ivElLhDXDX9HgeD/view
+[x4]: https://drive.google.com/file/d/1G988DPN5oHMwuCG1r-Rz5slTygJ7M5HJ/view
