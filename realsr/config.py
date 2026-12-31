@@ -26,9 +26,9 @@ def _validate_int(name: str, value: int, minimum: int = 1) -> None:
     """Require an integer in range and reject booleans.
 
     Args:
-        name: Configuration field to report.
-        value: Field value to check.
-        minimum: Inclusive lower bound.
+        name (str): Configuration field to report.
+        value (int): Field value to check.
+        minimum (int, optional): Inclusive lower bound.
 
     Raises:
         ValueError: If the value is not an integer or is below the minimum.
@@ -81,7 +81,17 @@ class DatasetSource:
 
 @dataclass(frozen=True)
 class ModelConfig:
-    """Define the RGB RCAN backbone, magnification and optional initialization."""
+    """Define the RGB RCAN backbone, magnification and optional initialization.
+
+    Attributes:
+        in_channels (int): Three input channels in RGB order.
+        channels (int): Trunk width, divisible by the 16 positions in a 4 × 4 block.
+        reduction (int): Channel reduction factor for each attention bottleneck.
+        num_rg (int): Number of residual groups.
+        num_rcab (int): Number of residual channel attention blocks per group.
+        upscale_factor (int): Magnification of the LR input, independent of the three pyramid levels.
+        initial_weights (str | None): Model file used to initialize a fresh training run.
+    """
 
     in_channels: int = 3
     channels: int = 64
@@ -116,7 +126,15 @@ class ModelConfig:
 
 @dataclass(frozen=True)
 class DataConfig:
-    """Configure aligned HR crops and rank-local input pipelines."""
+    """Configure aligned HR crops and rank-local input pipelines.
+
+    Attributes:
+        train (DatasetSource): Registered training pairs for the selected scale.
+        patch_size (int): HR crop side length in pixels. The corresponding LR crop is smaller by the scale factor.
+        batch_size (int): Global number of pairs divided evenly among training processes.
+        workers (int): Data loader workers per process. Zero loads samples in the training process.
+        prefetch_factor (int): Number of batches queued by each worker when workers are enabled.
+    """
 
     train: DatasetSource
     patch_size: int = 192

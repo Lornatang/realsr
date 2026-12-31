@@ -33,12 +33,12 @@ def _image_pairs(root: Path, split: str, scale: int) -> list[tuple[Path, Path]]:
     """Match local LR/HR files by exact filename, allowing one directory per camera.
 
     Args:
-        root: Dataset root containing split directories or Canon and Nikon subdirectories.
-        split: Training or test partition.
-        scale: Requested magnification.
+        root (Path): Dataset root containing split directories or Canon and Nikon subdirectories.
+        split (str): Training or test partition.
+        scale (int): Requested magnification.
 
     Returns:
-        Matching paths in stable camera and filename order.
+        list[tuple[Path, Path]]: Matching paths in stable camera and filename order.
     """
     folder = Path(root, split, f"x{scale}")
     folders = [folder] if folder.is_dir() else [Path(root, camera, split, f"x{scale}") for camera in ("Canon", "Nikon")]
@@ -60,12 +60,12 @@ def _read_parquet(paths: list[Path], source: DatasetSource, scale: int) -> Arrow
     """Read embedded image pairs from one scale shard or a complete numbered split.
 
     Args:
-        paths: Ordered local shard paths.
-        source: Split name and required degradation.
-        scale: Scale to select from a mixed split.
+        paths (list[Path]): Ordered local shard paths.
+        source (DatasetSource): Split name and required degradation.
+        scale (int): Scale to select from a mixed split.
 
     Returns:
-        A memory-mapped dataset containing just the selected pairs.
+        ArrowDataset: A memory-mapped dataset containing just the selected pairs.
     """
     columns = ["filename", "lr", "gt", "scale", "degradation"]
     single_scale = paths[0].name == f"{source.split}-x{scale}.parquet"
@@ -97,7 +97,16 @@ class PairedImageDataset(Dataset):
     """Read registered camera pairs without synthesizing low-resolution images."""
 
     def __init__(self, source: DatasetSource, scale: int):
-        """Resolve the selected split and validate its identities and count."""
+        """Resolve the selected split and validate its filenames and count.
+
+        Args:
+            source (DatasetSource): Local or Hub split, optional revision and expected image count.
+            scale (int): Magnification used to select a shard or a pair of image folders.
+
+        Raises:
+            FileNotFoundError: If the selected split has no paired images or Parquet shards.
+            ValueError: If the requested scale, schema, image count or filenames are invalid.
+        """
         if type(scale) is not int or scale not in SUPPORTED_SCALES:
             raise ValueError(f"Unsupported scale: {scale}")
         self.scale = scale
@@ -152,7 +161,17 @@ class PairedImageDataset(Dataset):
         return len(self.names)
 
     def _encoded_pair(self, index: int) -> tuple[bytes, bytes]:
-        """Retrieve both encoded images from the same row or filename."""
+        """Retrieve both encoded images from the same row or filename.
+
+        Args:
+            index (int): Position in the selected split after filtering by scale.
+
+        Returns:
+            tuple[bytes, bytes]: Encoded LR and HR images in that order.
+
+        Raises:
+            ValueError: If a Parquet record lacks embedded image bytes.
+        """
         if self.rows is None:
             lr, gt = self.paths[index]
             return lr.read_bytes(), gt.read_bytes()
@@ -163,13 +182,27 @@ class PairedImageDataset(Dataset):
         return lr_bytes["bytes"], gt_bytes["bytes"]
 
     def fingerprints(self) -> set[str]:
-        """Identify exact encoded image reuse across training and validation."""
+        """Identify exact encoded image reuse across training and validation.
+
+        Returns:
+            set[str]: SHA-256 digests of both LR and HR files before decoding.
+        """
         if self.rows is None:
             return set(self.metadata["sha256"].values())
         return {hashlib.sha256(blob).hexdigest() for i in range(len(self)) for blob in self._encoded_pair(i)}
 
     def _decode_pair(self, index: int) -> tuple[np.ndarray, np.ndarray]:
-        """Decode BGR images and validate both axes before cropping or scoring."""
+        """Decode BGR images and validate both axes before cropping or scoring.
+
+        Args:
+            index (int): Pair to decode.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]: LR and HR images in HWC order with uint8 BGR channels.
+
+        Raises:
+            ValueError: If either image is unreadable or their dimensions disagree with the scale.
+        """
         blobs = self._encoded_pair(index)
         if not all(blobs):
             raise ValueError(f"Empty image for {self.names[index]}")
@@ -181,7 +214,14 @@ class PairedImageDataset(Dataset):
         return lr, gt
 
     def __getitem__(self, index: int) -> dict:
-        """Return a full normalized RGB pair for evaluation."""
+        """Prepare a full RGB pair for evaluation.
+
+        Args:
+            index (int): Position in the validation or test split.
+
+        Returns:
+            dict: Filename and aligned CHW float32 tensors in [0, 1] under `name`, `lr` and `gt`.
+        """
         lr, gt = self._decode_pair(index)
         return {"lr": bgr_to_tensor(lr), "gt": bgr_to_tensor(gt), "name": self.names[index]}
 
@@ -190,7 +230,14 @@ class TrainingDataset(PairedImageDataset):
     """Draw deterministic aligned LR and HR crops for each epoch."""
 
     def __init__(self, config: Config):
-        """Initialize sample-based randomness shared by persistent workers."""
+        """Initialize the shared epoch counter used by persistent workers.
+
+        Args:
+            config (Config): Training split, scale, patch size, batch size and seed.
+
+        Raises:
+            ValueError: If the training set cannot supply one complete global batch.
+        """
         super().__init__(config.data.train, config.model.upscale_factor)
         if len(self) < config.data.batch_size:
             raise ValueError("Training images must fill at least one global batch")
@@ -201,7 +248,17 @@ class TrainingDataset(PairedImageDataset):
             self.epoch.share_memory_()
 
     def __getitem__(self, index: int) -> dict:
-        """Apply one crop, rotation and reflection to both sides of a pair."""
+        """Apply the same crop, rotation and reflection to both sides of a pair.
+
+        Args:
+            index (int): Position in the training split.
+
+        Returns:
+            dict: Filename and paired RGB crops in CHW uint8 format. The training loop normalizes them after batching.
+
+        Raises:
+            ValueError: If an image is too small for the requested crop.
+        """
         name = self.names[index]
         lr, gt = self._decode_pair(index)
         if min(lr.shape[:2]) < self.size:
@@ -211,7 +268,15 @@ class TrainingDataset(PairedImageDataset):
         turns, flip = rng.randrange(4), rng.randrange(2)
 
         def transform(image: np.ndarray, factor: int) -> torch.Tensor:
-            """Transform a crop in the coordinate system of its source image."""
+            """Transform a crop in the coordinate system of its source image.
+
+            Args:
+                image (np.ndarray): Uncropped BGR image.
+                factor (int): Coordinate multiplier, one for LR and the magnification for HR.
+
+            Returns:
+                torch.Tensor: Rotated and optionally reflected RGB patch.
+            """
             patch = image[y * factor : (y + self.size) * factor, x * factor : (x + self.size) * factor]
             patch = np.rot90(patch, turns)
             return bgr_to_tensor(patch[:, ::-1] if flip else patch, normalize=False)
@@ -220,7 +285,11 @@ class TrainingDataset(PairedImageDataset):
 
 
 def _initialize_worker(worker_id: int) -> None:
-    """Limit CPU threads in loader workers."""
+    """Limit OpenCV and PyTorch to one thread per data loader worker.
+
+    Args:
+        worker_id (int): Worker index supplied by the data loader.
+    """
     cv2.setNumThreads(1)
     torch.set_num_threads(1)
 
@@ -231,13 +300,13 @@ def build_training_data(
     """Build sharded training and full-image validation loaders.
 
     Args:
-        config: Recipe defining the data sources and global batch.
-        device: Rank-local device.
-        rank: Process index.
-        world_size: Number of processes sharing a global batch.
+        config (Config): Recipe defining the data sources and global batch.
+        device (torch.device): Rank-local device.
+        rank (int, optional): Process index.
+        world_size (int, optional): Number of processes sharing a global batch.
 
     Returns:
-        Training loader, disjoint validation loaders and data provenance for resume checks.
+        tuple[DataLoader, dict[str, DataLoader], dict]: Training loader, disjoint validation loaders and data provenance for resume checks.
     """
     data = config.data
     if not 0 <= rank < world_size or data.batch_size % world_size:

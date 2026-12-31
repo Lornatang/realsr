@@ -25,14 +25,29 @@ from realsr.data.dataset import PairedImageDataset, TrainingDataset, build_train
 
 
 def test_real_capture_shard_selection(monkeypatch, tmp_path):
-    """Request only the pinned scale and avoid reading unrelated training or test scales."""
+    """Request only the pinned scale and avoid reading unrelated training or test scales.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Replace the Hub download with a local snapshot.
+        tmp_path (Path): Snapshot with one matching and one unrelated scale.
+    """
     cfg = load_config("realsr-rcan-x3")
     source = cfg.evaluation.benchmarks[0]
     write_shard(tmp_path, [make_image_pair(scale=3)], "test-x3.parquet")
     write_shard(tmp_path, [{"invalid": True}], "test-x4.parquet")
 
     def snapshot(dataset, *, repo_type, revision, allow_patterns):
-        """Check remote access before returning the local mock snapshot."""
+        """Check remote access before returning the local mock snapshot.
+
+        Args:
+            dataset (str): Requested Hub repository ID.
+            repo_type (str): Type of Hub repository.
+            revision (str): Snapshot commit pinned by the recipe.
+            allow_patterns (list[str]): File patterns requested by the loader.
+
+        Returns:
+            str: Path to the local snapshot.
+        """
         assert (dataset, repo_type, revision) == ("ChangyuLiu/RealSR", "dataset", source.revision)
         assert "data/test-x3.parquet" in allow_patterns
         assert "data/test-x4.parquet" not in allow_patterns
@@ -48,7 +63,11 @@ def test_real_capture_shard_selection(monkeypatch, tmp_path):
 
 
 def test_mixed_scale_numbered_shards(tmp_path):
-    """Select rows across shards and correctly map nonconsecutive row indices."""
+    """Select rows across shards and correctly map nonconsecutive row indices.
+
+    Args:
+        tmp_path (Path): Directory containing the numbered Parquet files.
+    """
     write_shard(tmp_path, [make_image_pair("b.png", 2), make_image_pair("a.png", 3)], "test-00000-of-00002.parquet")
     source = DatasetSource(str(tmp_path))
     with pytest.raises(ValueError, match="Incomplete"):
@@ -72,14 +91,24 @@ def test_mixed_scale_numbered_shards(tmp_path):
     ],
 )
 def test_reject_invalid_shard(tmp_path, update, error):
-    """Reject inconsistent metadata before inference and saving."""
+    """Reject inconsistent metadata before inference and saving.
+
+    Args:
+        tmp_path (Path): Directory for the invalid shard.
+        update (dict): Replacement values for one field of a valid row.
+        error (str): Expected fragment of the validation error.
+    """
     write_shard(tmp_path, [make_image_pair() | update], "test-x2.parquet")
     with pytest.raises(ValueError, match=error):
         PairedImageDataset(DatasetSource(str(tmp_path)), 2)
 
 
 def test_duplicate_and_invalid_target(tmp_path):
-    """Reject duplicate targets across case-insensitive filesystems and misaligned images."""
+    """Reject duplicate targets across case-insensitive filesystems and misaligned images.
+
+    Args:
+        tmp_path (Path): Local snapshot for the filename and shape checks.
+    """
     source = DatasetSource(str(tmp_path))
     write_shard(tmp_path, [make_image_pair("a.png"), make_image_pair("A.png")])
     with pytest.raises(ValueError, match="Duplicate"):
@@ -91,7 +120,12 @@ def test_duplicate_and_invalid_target(tmp_path):
 
 @pytest.mark.parametrize("camera", ["", "Nikon"])
 def test_local_pair_by_name(tmp_path, camera):
-    """Match filenames even if source and target were created in opposite orders."""
+    """Match filenames even if source and target were created in opposite orders.
+
+    Args:
+        tmp_path (Path): Root of the training split.
+        camera (str): Camera folder name or an empty string for the combined layout.
+    """
     for side, factor in (("LR", 1), ("HR", 3)):
         root = Path(tmp_path, camera, "train", "x3", side)
         root.mkdir(parents=True)
@@ -110,7 +144,11 @@ def test_local_pair_by_name(tmp_path, camera):
 
 
 def test_augmentation_preserves_correspondence(sample_config):
-    """Use a single spatial transform per real pair and reproduce it independently of read order."""
+    """Use a single spatial transform per real pair and reproduce it independently of read order.
+
+    Args:
+        sample_config (Config): Training recipe with aligned synthetic pairs and a fixed seed.
+    """
     data = TrainingDataset(sample_config)
     first = data[1]
     assert first["lr"].shape == (3, 8, 8)
@@ -123,7 +161,11 @@ def test_augmentation_preserves_correspondence(sample_config):
 
 
 def test_partitions_and_training_overlap(sample_config):
-    """Partition validation without duplicates and detect reused images across splits."""
+    """Partition validation without duplicates and detect reused images across splits.
+
+    Args:
+        sample_config (Config): Local training and validation sources to partition across ranks.
+    """
     cpu = torch.device("cpu")
     cfg = sample_config
     loaders = [build_training_data(cfg, cpu, rank=i, world_size=2) for i in (0, 1)]

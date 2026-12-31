@@ -27,7 +27,7 @@ def get_opts(argv: list[str] | None = None) -> argparse.Namespace:
         argv (list[str] | None, optional): Command arguments without the executable. Defaults to the process arguments.
 
     Returns:
-        Parsed options for the selected task.
+        argparse.Namespace: Parsed options for the selected task.
     """
     parser = argparse.ArgumentParser(prog="realsr", description="Image super-resolution with RealSR-RCAN in PyTorch")
     commands = parser.add_subparsers(dest="task", required=True)
@@ -59,7 +59,11 @@ def get_opts(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Dispatch a command with only the dependencies needed for that task."""
+    """Dispatch a command with only the dependencies needed for that task.
+
+    Args:
+        argv (list[str] | None, optional): Command and options, excluding the program name. Defaults to the process arguments.
+    """
     args = get_opts(argv)
     if args.task == "download":
         for model in WEIGHTS if args.model == "all" else [args.model]:

@@ -102,8 +102,8 @@ class TrainingRecords:
     """Keep the committed metric rows and best model snapshots together.
 
     Attributes:
-        rows: One immutable row per completed epoch.
-        best: Portable CPU weights indexed by the metric that selected them.
+        rows (list[dict]): One immutable row per completed epoch.
+        best (dict[str, dict]): Portable CPU weights indexed by the metric that selected them.
     """
 
     rows: list[dict] = field(default_factory=list)
@@ -163,12 +163,15 @@ def load_model(path: str | Path, device: torch.device, *, scale: int | None = No
     """Load a portable export or an original RCAN state dictionary strictly.
 
     Args:
-        path: Portable model or legacy archive containing state_dict.
-        device: Target device for inference.
-        scale: Expected scale, required for unrecognized legacy archives.
+        path (str | Path): Portable model or legacy archive containing state_dict.
+        device (torch.device): Target device for inference.
+        scale (int | None, optional): Expected scale, required for unrecognized legacy archives.
 
     Returns:
-        The loaded network in evaluation mode.
+        RealSRRCAN: The loaded network in evaluation mode.
+
+    Raises:
+        ValueError: If the checksum, model format, tensor shapes or magnification do not match.
     """
     path = Path(path)
     with path.open("rb") as handle:

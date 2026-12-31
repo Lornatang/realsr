@@ -140,9 +140,9 @@ class Trainer:
 
         Args:
             run (Path): Experiment directory for portable weights and the full checkpoint.
-            metrics: Scores and counts for all benchmarks and their equal-weight means.
+            metrics (EvaluationResult): Scores and counts for all benchmarks and their equal-weight means.
             executor (ThreadPoolExecutor): Single background checkpoint writer.
-            report: Log one row after the checkpoint is durable.
+            report (Callable[[dict], None] | None, optional): Log one row after the checkpoint is durable.
 
         Returns:
             Future[None] | None: Write to await on rank zero before saving another epoch.
@@ -166,8 +166,8 @@ class Trainer:
         """Train one epoch and advance the scheduler after accepted updates.
 
         Args:
-            training: Rank-local batches of high-resolution patches.
-            log: Scalar logger on the primary rank.
+            training (DataLoader): Rank-local batches of aligned LR and HR patches.
+            log (Callable[[str, float, int], None] | None): Scalar logger on the primary rank.
 
         Raises:
             RuntimeError: If the model did not complete an update.
@@ -199,10 +199,10 @@ class Trainer:
         """Score the disjoint validation partitions and reduce their totals.
 
         Args:
-            validation: Local benchmark batches indexed by dataset name.
+            validation (dict[str, DataLoader]): Local benchmark batches indexed by dataset name.
 
         Returns:
-            Global scores after reducing distributed totals.
+            EvaluationResult: Global scores after reducing distributed totals.
         """
         if self.use_cuda:
             torch.backends.cudnn.benchmark = False
@@ -268,7 +268,7 @@ def train(
         resume (str | Path | None, optional): Full training checkpoint. A resumed run
             continues in the checkpoint directory and ignores the output argument.
         initial_weights (str | Path | None, optional): Override the initial model for a fresh run.
-        train_dataset: Override the training dataset root, retaining the recipe split and pair policy.
+        train_dataset (str | Path | None, optional): Override the training dataset root, retaining the recipe split and pair policy.
 
     Returns:
         Path: Run directory containing the metrics, checkpoints and exported weights.

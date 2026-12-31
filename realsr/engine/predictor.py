@@ -51,12 +51,12 @@ class Predictor:
         """Load the generator for full-image or tiled prediction.
 
         Args:
-            weights: Released weights or a standalone trained model.
-            device: CPU, CUDA or automatic selection.
-            scale: Expected magnification. With no weights, select the downloaded model at this scale (default 4).
-            batch_size: Maximum number of folder images per batch.
-            tile_size: Size of each tile's central LR region.
-            tile_overlap: Context on each side in LR pixels. Defaults to 32.
+            weights (str | Path | None, optional): Released weights or a standalone trained model.
+            device (str, optional): CPU, CUDA or automatic selection.
+            scale (int | None, optional): Expected magnification. With no weights, select the downloaded model at this scale (default 4).
+            batch_size (int, optional): Maximum number of folder images per batch.
+            tile_size (int | None, optional): Size of each tile's central LR region.
+            tile_overlap (int | None, optional): Context on each side in LR pixels. Defaults to 32.
 
         Raises:
             ValueError: If the tiling settings are invalid or batch_size is not positive.

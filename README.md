@@ -63,7 +63,8 @@ for training.
 
 ## Evaluate
 
-Download the three models and evaluate each with its matching [recipe](realsr/configs/).
+To reproduce the RealSR V3 column below, download all three models and evaluate each with its
+matching [recipe](realsr/configs/).
 
 ```bash
 python -m pip install -e ".[data]"
@@ -79,17 +80,19 @@ before scoring BT.601 luminance.
 
 ### Benchmark results
 
-**Measured results on RealSR V3 center crops.** Each [v1.0.0 model][release] processed 100 paired
-crops on CPU in FP32. Each 192 × 192 prediction was scored on its central 144 × 144 pixels.
-See the [crop protocol and reproduction command](docs/experiments.md#pretrained-model-comparison).
+**Measured results.** Each [v1.0.0 model][release] processed 100 RealSR V3 test pairs at its own
+scale, 50 Canon and 50 Nikon. The [benchmark](https://github.com/Lornatang/realsr/actions/runs/52914013706)
+used full-image FP32 inference on CPU.
 
 Each cell shows **PSNR (dB) / SSIM**. Higher is better for both metrics.
+See the [evaluation protocol](docs/experiments.md#evaluation-protocol) and
+[per-camera evaluation command](docs/experiments.md#full-images) for details.
 
 | Model | Scale | Canon | Nikon | RealSR V3 |
 | --- | ---: | ---: | ---: | ---: |
-| RealSR-RCAN | 2× | 35.12 / 0.9281 | 33.96 / 0.8978 | 34.54 / 0.9129 |
-| RealSR-RCAN | 3× | 31.78 / 0.8590 | 31.15 / 0.8358 | 31.46 / 0.8474 |
-| RealSR-RCAN | 4× | 29.89 / 0.8166 | 29.89 / 0.7964 | 29.89 / 0.8065 |
+| RealSR-RCAN | 2× | 34.21 / 0.9332 | 33.35 / 0.9105 | 33.78 / 0.9219 |
+| RealSR-RCAN | 3× | 30.77 / 0.8677 | 30.18 / 0.8475 | 30.48 / 0.8576 |
+| RealSR-RCAN | 4× | 29.20 / 0.8307 | 28.84 / 0.8137 | 29.02 / 0.8222 |
 
 ## Train
 

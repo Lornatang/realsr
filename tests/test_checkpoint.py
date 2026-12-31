@@ -177,7 +177,12 @@ def test_best_selection():
 
 
 def test_pinned_archive_verified_before_deserialization(tmp_path, monkeypatch):
-    """Reject an unverified archive without attempting to unpickle it."""
+    """Reject an unverified archive without attempting to unpickle it.
+
+    Args:
+        tmp_path (Path): Directory for a corrupted release file.
+        monkeypatch (pytest.MonkeyPatch): Fail the test if deserialization starts.
+    """
     path = Path(tmp_path, files.WEIGHTS["realsr-rcan-x3"].name)
     path.write_bytes(b"damaged")
     monkeypatch.setattr(torch, "load", lambda *args, **kwargs: pytest.fail("unexpected load"))
@@ -186,7 +191,12 @@ def test_pinned_archive_verified_before_deserialization(tmp_path, monkeypatch):
 
 
 def test_scale_conflict_in_portable_export(sample_config, tmp_path):
-    """Reject a different scale even though RCAN uses identical tensor shapes at every scale."""
+    """Reject a different scale even though RCAN uses identical tensor shapes at every scale.
+
+    Args:
+        sample_config (Config): Architecture and scale of the exported model.
+        tmp_path (Path): Location for the portable model.
+    """
     path = Path(tmp_path, "weights.pt")
     save_weights(path, initialize_model(sample_config.model, None))
     with pytest.raises(ValueError, match="scale"):
@@ -194,7 +204,12 @@ def test_scale_conflict_in_portable_export(sample_config, tmp_path):
 
 
 def test_legacy_scale_survives_rename(tmp_path, monkeypatch):
-    """Detect a conflicting scale by legacy file digest even when the name has changed."""
+    """Detect a conflicting scale by legacy file digest even when the name has changed.
+
+    Args:
+        tmp_path (Path): Directory for the renamed state dictionary.
+        monkeypatch (pytest.MonkeyPatch): Register a known checksum for the test archive.
+    """
     path = Path(tmp_path, "renamed.pth.tar")
     torch.save({"state_dict": {}}, path)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()

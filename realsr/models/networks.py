@@ -1,3 +1,4 @@
+# Copyright Larry. All Rights Reserved.
 # Copyright 2022 Dakewe Biotech Corporation. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 (the "License");
 #   you may not use this file except in compliance with the License.
@@ -11,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-# Adapted from Alan-xw/RealSR (model/common.py). Preserve the original checkpoint keys.
 from typing import Any
 
 import torch
@@ -27,7 +27,12 @@ class _ChannelAttention(nn.Module):
     """Reweight channels using pooled image features."""
 
     def __init__(self, channels: int, reduction: int):
-        """Build the bottleneck used to predict one weight per channel."""
+        """Build the bottleneck used to predict one weight per channel.
+
+        Args:
+            channels (int): Input and output feature width.
+            reduction (int): Divisor for the hidden width after spatial pooling.
+        """
         super().__init__()
         hidden = channels // reduction
         self.channel_attention_layer = nn.Sequential(
@@ -35,7 +40,14 @@ class _ChannelAttention(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Scale each channel by its attention weight."""
+        """Scale each channel by its attention weight.
+
+        Args:
+            x (torch.Tensor): NCHW feature maps before channel attention.
+
+        Returns:
+            torch.Tensor: Features of the same shape, with one gain per sample and channel.
+        """
         return x * self.channel_attention_layer(x)
 
 
@@ -43,7 +55,12 @@ class _ResidualChannelAttentionBlock(nn.Module):
     """Apply channel attention to a two-convolution residual."""
 
     def __init__(self, channels: int, reduction: int):
-        """Build a residual block without batch normalization."""
+        """Build two convolutions followed by channel attention.
+
+        Args:
+            channels (int): Width of both convolutions and the residual path.
+            reduction (int): Divisor for the attention bottleneck width.
+        """
         super().__init__()
         self.residual_channel_attention_block = nn.Sequential(
             nn.Conv2d(channels, channels, 3, padding=1),
@@ -53,7 +70,14 @@ class _ResidualChannelAttentionBlock(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Add the attention-filtered residual."""
+        """Add the attention-filtered residual.
+
+        Args:
+            x (torch.Tensor): NCHW input to the residual block.
+
+        Returns:
+            torch.Tensor: Updated features with unchanged spatial and channel dimensions.
+        """
         return x + self.residual_channel_attention_block(x)
 
 
@@ -61,7 +85,13 @@ class _ResidualGroup(nn.Module):
     """Stack residual attention blocks behind a group skip connection."""
 
     def __init__(self, channels: int, reduction: int, num_rcab: int):
-        """Build the group under its original state dictionary namespace."""
+        """Stack the residual blocks and a final fusion convolution.
+
+        Args:
+            channels (int): Feature width throughout the group.
+            reduction (int): Divisor for the attention bottleneck width.
+            num_rcab (int): Number of residual channel attention blocks in the group.
+        """
         super().__init__()
         self.residual_group = nn.Sequential(
             *(_ResidualChannelAttentionBlock(channels, reduction) for _ in range(num_rcab)),
@@ -69,7 +99,14 @@ class _ResidualGroup(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Fuse the block outputs with the group input."""
+        """Fuse the block outputs with the group input.
+
+        Args:
+            x (torch.Tensor): NCHW features at the coarsest pyramid level.
+
+        Returns:
+            torch.Tensor: Sum of the transformed features and the group skip connection.
+        """
         return x + self.residual_group(x)
 
 
@@ -77,7 +114,11 @@ class _GaussianBlur(nn.Module):
     """Filter RGB channels independently with the fixed binomial kernel."""
 
     def __init__(self, *, expand: bool = False):
-        """Use unit gain for reduction and fourfold gain after zero insertion."""
+        """Initialize the fixed binomial filter.
+
+        Args:
+            expand (bool, optional): Insert zeros and use fourfold gain to double the spatial resolution.
+        """
         super().__init__()
         self.expand = expand
         gain = 4 if expand else 1
@@ -86,7 +127,14 @@ class _GaussianBlur(nn.Module):
         self.gaussian.weight.copy_(torch.outer(taps, taps) * (gain / 256))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply the filter with zero padding."""
+        """Apply the filter with zero padding.
+
+        Args:
+            x (torch.Tensor): RGB image or low-pass band of shape (N, 3, H, W).
+
+        Returns:
+            torch.Tensor: Filtered channels at the input size or twice that size when expanding.
+        """
         if self.expand:
             b, c, h, w = x.shape
             expanded = x.new_zeros(b, c, h * 2, w * 2)
@@ -104,7 +152,15 @@ class _LaplacianReconstruction(nn.Module):
         self.gaussian_blur_up = _GaussianBlur(expand=True)
 
     def forward(self, band: torch.Tensor, coarse: torch.Tensor) -> torch.Tensor:
-        """Reconstruct one finer pyramid level."""
+        """Reconstruct one finer pyramid level.
+
+        Args:
+            band (torch.Tensor): RGB detail band of shape (N, 3, H, W).
+            coarse (torch.Tensor): Coarser reconstruction of shape (N, 3, H/2, W/2).
+
+        Returns:
+            torch.Tensor: Expanded reconstruction plus the matching detail band.
+        """
         return band + self.gaussian_blur_up(coarse)
 
 
@@ -118,17 +174,30 @@ class _LaplacianPyramid(nn.Module):
         self.gaussian_blur_up = _GaussianBlur(expand=True)
 
     def forward(self, image: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Return full- and half-resolution details and the quarter-resolution base."""
+        """Separate the image into detail bands and a low-pass base.
+
+        Args:
+            image (torch.Tensor): NCHW RGB input with both spatial dimensions divisible by four.
+
+        Returns:
+            tuple[torch.Tensor, torch.Tensor, torch.Tensor]: Full- and half-resolution details and the quarter-resolution base.
+        """
         half = self.gaussian_blur(image)[:, :, ::2, ::2]
         base = self.gaussian_blur(half)[:, :, ::2, ::2]
         return image - self.gaussian_blur_up(half), half - self.gaussian_blur_up(base), base
 
 
+# Adapted from Alan-xw/RealSR (model/common.py). Keep the original state dictionary keys.
 class _ApplyPerPixelKernels(nn.Module):
     """Predict and apply a separate 5x5 RGB kernel at every spatial location."""
 
     def __init__(self, channels: int, hidden_channels: int):
-        """Keep three linear convolutions with the pretrained output channel order."""
+        """Build three linear convolutions that predict the interleaved RGB kernels.
+
+        Args:
+            channels (int): Feature width after the branch's pixel shuffle.
+            hidden_channels (int): Width of the first two convolutions.
+        """
         super().__init__()
         self.kernel_conv = nn.Sequential(
             nn.Conv2d(channels, hidden_channels, 3, padding=1),
@@ -140,12 +209,11 @@ class _ApplyPerPixelKernels(nn.Module):
         """Apply predicted kernels without constructing a per-pixel coordinate grid.
 
         Args:
-            features: Shuffled trunk features at the current level.
-            image: Matching RGB band or low-pass image.
+            features (torch.Tensor): Shuffled trunk features at the current level.
+            image (torch.Tensor): Matching RGB band or low-pass image.
 
         Returns:
-            Filtered image. Large inference calls retain full-image channel attention
-            and limit the memory used by the 75-channel kernel predictions.
+            torch.Tensor: Filtered band of shape (N, 3, H, W) at the input resolution.
         """
         batch, _, height, width = image.shape
         windows = F.pad(image, (2, 2, 2, 2)).unfold(2, 5, 1).unfold(3, 5, 1)
@@ -170,12 +238,12 @@ class RealSRRCAN(nn.Module):
         """Build a model compatible with the original RealSR-RCAN weights.
 
         Args:
-            in_channels: Number of input channels. The learned kernels require RGB.
-            channels: Trunk width, divisible by 16.
-            reduction: Channel attention reduction factor.
-            num_rg: Number of residual groups.
-            num_rcab: Number of attention blocks in each group.
-            upscale_factor: Magnification of the input image, independent of the pyramid depth.
+            in_channels (int, optional): Number of input channels. The learned kernels require RGB.
+            channels (int, optional): Trunk width, divisible by 16.
+            reduction (int, optional): Channel attention reduction factor.
+            num_rg (int, optional): Number of residual groups.
+            num_rcab (int, optional): Number of attention blocks in each group.
+            upscale_factor (int, optional): Magnification of the input image, independent of the pyramid depth.
         """
         super().__init__()
         self.architecture = ModelConfig(in_channels, channels, reduction, num_rg, num_rcab, upscale_factor).architecture
@@ -193,10 +261,13 @@ class RealSRRCAN(nn.Module):
         """Upscale an NCHW RGB batch and return the exact requested extent in [0, 1].
 
         Args:
-            x: Floating-point low-resolution images with values in [0, 1].
+            x (torch.Tensor): Floating-point low-resolution images with values in [0, 1].
 
         Returns:
-            Super-resolved images with height and width multiplied by the scale.
+            torch.Tensor: Reconstructed images of shape (N, 3, H × scale, W × scale) clipped to [0, 1].
+
+        Raises:
+            ValueError: If the input is empty or is not a floating-point NCHW RGB batch.
         """
         if x.ndim != 4 or x.size(1) != 3 or min(x.shape) <= 0 or not x.is_floating_point():
             raise ValueError("Expected a nonempty NCHW batch of floating-point RGB images")
@@ -214,15 +285,36 @@ class RealSRRCAN(nn.Module):
 
 
 def realsr_rcan_x2(**kwargs: Any) -> RealSRRCAN:
-    """Build the 2x RealSR-RCAN network."""
+    """Build the 2× RealSR-RCAN network.
+
+    Args:
+        **kwargs (Any): Additional RealSRRCAN architecture settings.
+
+    Returns:
+        RealSRRCAN: Model with a fixed magnification of two.
+    """
     return RealSRRCAN(upscale_factor=2, **kwargs)
 
 
 def realsr_rcan_x3(**kwargs: Any) -> RealSRRCAN:
-    """Build the 3x RealSR-RCAN network."""
+    """Build the 3× RealSR-RCAN network.
+
+    Args:
+        **kwargs (Any): Additional RealSRRCAN architecture settings.
+
+    Returns:
+        RealSRRCAN: Model with a fixed magnification of three.
+    """
     return RealSRRCAN(upscale_factor=3, **kwargs)
 
 
 def realsr_rcan_x4(**kwargs: Any) -> RealSRRCAN:
-    """Build the 4x RealSR-RCAN network."""
+    """Build the 4× RealSR-RCAN network.
+
+    Args:
+        **kwargs (Any): Additional RealSRRCAN architecture settings.
+
+    Returns:
+        RealSRRCAN: Model with a fixed magnification of four.
+    """
     return RealSRRCAN(upscale_factor=4, **kwargs)

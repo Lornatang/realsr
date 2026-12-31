@@ -22,7 +22,11 @@ from realsr.config import DatasetSource, EvaluationConfig, ModelConfig, load_con
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
 def test_scale_recipes(scale):
-    """Keep one paired-data recipe per network and pin the RealSR test snapshot."""
+    """Keep one paired-data recipe per network and pin the RealSR test snapshot.
+
+    Args:
+        scale (int): Magnification of the packaged recipe.
+    """
     cfg = load_config(f"realsr-rcan-x{scale}")
     assert cfg.name == f"realsr-rcan-x{scale}"
     assert cfg.model == ModelConfig(upscale_factor=scale)

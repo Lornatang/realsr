@@ -59,9 +59,9 @@ class TrainingContext:
     """Identify one process in a training run.
 
     Attributes:
-        device: Device bound to this process.
-        rank: Global process index.
-        world_size: Number of processes sharing a training batch.
+        device (torch.device): Device bound to this process.
+        rank (int): Global process index.
+        world_size (int): Number of processes sharing a training batch.
     """
 
     device: torch.device
@@ -133,10 +133,10 @@ def save_run_metadata(run: Path, config: Config, context: TrainingContext, metad
     Args:
         run (Path): Existing directory for the experiment.
         config (Config): Recipe with defaults applied.
-        context: Device and process identity for this run.
+        context (TrainingContext): Device and process identity for this run.
         metadata (dict): Training and benchmark sources, revisions, shard hashes and counts.
         backend (str): Training execution backend selected for this device.
-        epoch: Number of already committed epochs, zero for a new run.
+        epoch (int): Number of already committed epochs, zero for a new run.
     """
     device = context.device
     environment = {
@@ -175,11 +175,11 @@ def build_epoch_record(progress: TrainingProgress, evaluation: EvaluationResult)
     """Flatten progress and per-dataset results into one checkpoint and CSV row.
 
     Args:
-        progress: Updated counters and best scores.
-        evaluation: Per-dataset scores and their equal-weight mean.
+        progress (TrainingProgress): Updated counters and best scores.
+        evaluation (EvaluationResult): Per-dataset scores and their equal-weight mean.
 
     Returns:
-        Flat fields for one completed epoch.
+        dict: Flat fields for one completed epoch.
     """
     row = asdict(progress)
     for name, scores in evaluation["datasets"].items():
@@ -191,8 +191,8 @@ def log_epoch_metrics(row: dict, add_scalar: Callable[[str, float, int], None]) 
     """Log committed validation metrics to the console and TensorBoard.
 
     Args:
-        row: Flattened result for one epoch.
-        add_scalar: TensorBoard scalar writer.
+        row (dict): Flattened result for one epoch.
+        add_scalar (Callable[[str, float, int], None]): TensorBoard scalar writer.
     """
     groups: dict[str, list[str]] = {}
     for key, value in row.items():

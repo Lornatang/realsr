@@ -52,10 +52,13 @@ def download_weights(model: str) -> Path:
     """Download one released model or reuse a verified copy.
 
     Args:
-        model: Built-in recipe name, for example realsr-rcan-x4.
+        model (str): Built-in recipe name, for example realsr-rcan-x4.
 
     Returns:
-        Path to the checksum-verified archive.
+        Path: Verified model file under the pretrained weights directory.
+
+    Raises:
+        ValueError: If the model name is unknown or the local or downloaded file fails checksum verification.
     """
     if model not in WEIGHTS:
         raise ValueError(f"Unknown model: {model}")

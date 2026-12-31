@@ -128,14 +128,52 @@ to select checkpoints are validation results.
 
 ### Pretrained model comparison
 
-We compared the [v1.0.0 models](https://github.com/Lornatang/realsr/releases/tag/v1.0.0) with the
-[authors' LP-KPN checkpoints for PSNR and SSIM](https://github.com/csjcai/RealSR/tree/f8c724ad8363b6f51c1ccfe8ccd9a08f9c845e7c/Test/Models).
-RealSR-RCAN achieved higher mean PSNR and SSIM at all three scales on the V3 crops.
-The recipes use mean PSNR for model selection.
+We evaluated the [v1.0.0 models](https://github.com/Lornatang/realsr/releases/tag/v1.0.0), the
+[authors' LP-KPN checkpoints](https://github.com/csjcai/RealSR/tree/f8c724ad8363b6f51c1ccfe8ccd9a08f9c845e7c/Test/Models)
+and bicubic interpolation on the same 100 RealSR V3 test pairs per scale, 50 Canon and 50 Nikon.
+Each table reports the mean per-image PSNR (dB) and SSIM on unrounded BT.601 Y. The recipes
+select models by mean PSNR.
 
-Each row averages 100 aligned **center crops** from the pinned V3 test split, 50 per camera.
-These scores measure how the two sets of available weights perform with V3 inputs. Full-image
-evaluation uses different image context and borders.
+RealSR-RCAN takes LR RGB images directly. The authors [designed their Caffe models for V2](https://github.com/csjcai/RealSR/issues/8#issuecomment-532906445),
+where inputs and targets have the same dimensions. To run LP-KPN on V3, we converted LR images
+to Y and enlarged them with PyTorch bicubic interpolation (`align_corners=False`, `antialias=True`).
+The bicubic column scores this input before LP-KPN. For dimensions not divisible by four, LP-KPN
+replicates the right and bottom edges and discards the padding after reconstruction. These scores
+measure the V3 adaptation and depend on the chosen interpolation.
+
+The [comparison script](../tools/compare_pretrained.py) verifies the Caffe graph and weight hashes
+and runs LP-KPN in PyTorch. The isolated OpenCV 4 dependency provides the Caffe importer.
+
+#### Full images
+
+The [full-image benchmark](https://github.com/Lornatang/realsr/actions/runs/52914013706) ran on
+GitHub Actions with four CPU threads per worker and FP32 inference. We used the same border as
+`realsr evaluate` and processed each LR frame in one pass. RealSR-RCAN had the highest
+mean PSNR and SSIM at every scale for both cameras.
+
+| Scale | RealSR-RCAN PSNR / SSIM | LP-KPN PSNR / SSIM | Bicubic PSNR / SSIM |
+| --- | ---: | ---: | ---: |
+| 2× | 33.78 / 0.9219 | 28.51 / 0.8592 | 31.68 / 0.8870 |
+| 3× | 30.48 / 0.8576 | 30.27 / 0.8509 | 28.63 / 0.8087 |
+| 4× | 29.02 / 0.8222 | 28.50 / 0.8033 | 27.23 / 0.7641 |
+
+To reproduce the overall and per-camera means, run the following commands from the repository root.
+
+```bash
+uv sync --locked --no-dev --extra data --extra cpu
+OMP_NUM_THREADS=4 uv run --no-sync --with opencv-python==4.12.0.88 python -m tools.compare_pretrained --full-image
+```
+
+Use `--scale 3` to run a single scale. The script writes one row per image to
+`results/full_comparison/x{scale}.csv`. The [Benchmark workflow](../.github/workflows/benchmark.yml)
+checks image counts and unique filenames before reporting the mean for each camera and scale.
+
+#### Center crops
+
+For the [crop comparison](https://github.com/Lornatang/realsr/actions/runs/52912426515), we selected
+the central 96 × 96, 64 × 64 or 48 × 48 LR patch at 2×, 3× or 4× respectively. We rounded the starting
+coordinates down and used the matching 192 × 192 HR region. Removing 24 HR pixels from each edge
+left a central 144 × 144 region for scoring. This changes both the image context and the scored area.
 
 | Scale | RealSR-RCAN PSNR / SSIM | LP-KPN PSNR / SSIM | Bicubic PSNR / SSIM |
 | --- | ---: | ---: | ---: |
@@ -143,30 +181,14 @@ evaluation uses different image context and borders.
 | 3× | 31.46 / 0.8474 | 31.13 / 0.8386 | 29.38 / 0.7913 |
 | 4× | 29.89 / 0.8065 | 29.19 / 0.7836 | 27.94 / 0.7407 |
 
-1. Select the central 96 × 96, 64 × 64 or 48 × 48 LR patch for 2×, 3× or 4× respectively. Round the
-   starting coordinates down and use the matching 192 × 192 region of the HR image.
-2. Pass the LR RGB values directly to RealSR-RCAN. The authors [designed the released Caffe models
-   for V2](https://github.com/csjcai/RealSR/issues/8#issuecomment-532906445), where the input and
-   target are already the same size. For V3, convert the LR patch to Y, enlarge it with PyTorch
-   bicubic interpolation (`align_corners=False`, `antialias=True`) and apply the LP-KPN weights.
-   The bicubic column measures this enlarged input before LP-KPN.
-3. Score both FP32 predictions against the same unrounded BT.601 Y target. Discard 24 HR pixels on
-   each edge to limit crop boundary effects, leaving 144 × 144 pixels. Average PSNR in dB and SSIM
-   per image, then round the means.
-
-To reproduce the comparison from the repository root, run the following commands. The
-[comparison script](../tools/compare_pretrained.py) verifies the authors' graph and weight hashes
-and evaluates the LP-KPN operations in PyTorch. Only the Caffe importer needs OpenCV 4.
-The temporary uv override keeps the installed package environment unchanged.
-
 ```bash
 uv sync --locked --no-dev --extra data --extra cpu
 uv run --no-sync --with opencv-python==4.12.0.88 python -m tools.compare_pretrained
 ```
 
-Use `--scale 3` to run a single scale. The script writes one row per image to
-`results/pretrained_comparison/x{scale}.csv`. On GitHub, select `compare_pretrained` in the
-**Pretrained weights and data** workflow to run all three comparisons after the integration tests.
+Crop scores go to `results/pretrained_comparison/x{scale}.csv`. On GitHub, select `compare_pretrained`
+in the [Pretrained weights and data](../.github/workflows/release-tests.yml) workflow to run the
+crop comparison after the integration tests.
 
 ### Historical results
 

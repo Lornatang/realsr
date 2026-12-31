@@ -6,7 +6,8 @@
   three YAML recipes and the `download`, `predict`, `evaluate` and `train` commands.
 - Download the 2×, 3× and 4× RealSR-RCAN models from the v1.0.0 weights release. Check SHA-256
   before loading and use the same portable model format for training exports.
-- Report per-camera results on RealSR V3 center crops and add a reproducible comparison with LP-KPN.
+- Report full-image RealSR V3 scores by camera and scale. Compare RealSR-RCAN, LP-KPN and bicubic
+  interpolation on the same full images or center crops.
 - Use PyTorch window views for the per-pixel kernels. Handle arbitrary input dimensions by padding
   the expanded image and cropping the final reconstruction.
 - Read original LR/HR pairs by filename or Parquet row and apply aligned random crops during training.

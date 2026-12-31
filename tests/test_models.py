@@ -21,7 +21,13 @@ from realsr.models.networks import RealSRRCAN, _ApplyPerPixelKernels, realsr_rca
 @pytest.mark.parametrize("factory,scale", [(realsr_rcan_x2, 2), (realsr_rcan_x3, 3), (realsr_rcan_x4, 4)])
 @pytest.mark.parametrize("shape", [(1, 1), (5, 7), (8, 12)])
 def test_spatial_extent_and_gradients(factory, scale, shape):
-    """Exercise padding, exact output size and differentiation through all three branches."""
+    """Exercise padding, exact output size and differentiation through all three branches.
+
+    Args:
+        factory (Callable): Constructor for the selected magnification.
+        scale (int): Expected output size multiplier.
+        shape (tuple[int, int]): Input height and width.
+    """
     model = factory(channels=16, reduction=4, num_rg=1, num_rcab=1)
     x = torch.rand(2, 3, *shape, requires_grad=True)
     y = model(x)
@@ -38,7 +44,11 @@ def test_spatial_extent_and_gradients(factory, scale, shape):
 
 @pytest.mark.parametrize("shape", [(1, 3, 3), (2, 7, 11)])
 def test_kernel_order_and_padding(shape):
-    """Compare the window view to a separate im2col implementation with interleaved RGB weights."""
+    """Compare the window view to a separate im2col implementation with interleaved RGB weights.
+
+    Args:
+        shape (tuple[int, int, int]): Batch size, height and width of the RGB band.
+    """
     batch, height, width = shape
     torch.manual_seed(1)
     op = _ApplyPerPixelKernels(4, 16)
@@ -61,7 +71,11 @@ def test_pyramid_round_trip():
 
 
 def test_inference_stripes_match_full_kernel_prediction(monkeypatch):
-    """Check boundary context when the three kernel predictors span several strips."""
+    """Check boundary context when the three kernel predictors span several strips.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Reduce the strip size to exercise internal boundaries.
+    """
     import realsr.models.networks as networks
 
     torch.manual_seed(2)
@@ -91,6 +105,10 @@ def test_lp_kpn_identity_filters_preserve_odd_extents():
 
 @pytest.mark.parametrize("x", [torch.zeros(1, 3, 2), torch.zeros(1, 1, 1, 1), torch.zeros(1, 3, 0, 4), torch.zeros(1, 3, 4, 4, dtype=torch.uint8)])
 def test_invalid_image(x):
-    """Reject invalid RGB model inputs with a single clear error."""
+    """Reject invalid RGB model inputs with a single clear error.
+
+    Args:
+        x (torch.Tensor): Input with invalid dimensions, channels or dtype.
+    """
     with pytest.raises(ValueError, match="RGB"):
         RealSRRCAN(channels=16, num_rg=1, num_rcab=1)(x)
