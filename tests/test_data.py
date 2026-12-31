@@ -48,7 +48,7 @@ def test_real_capture_shard_selection(monkeypatch, tmp_path):
         Returns:
             str: Path to the local snapshot.
         """
-        assert (dataset, repo_type, revision) == ("ChangyuLiu/RealSR", "dataset", source.revision)
+        assert (dataset, repo_type, revision) == ("ChangyuLiu/RealSRV3", "dataset", source.revision)
         assert "data/test-x3.parquet" in allow_patterns
         assert "data/test-x4.parquet" not in allow_patterns
         return str(tmp_path)
@@ -60,6 +60,54 @@ def test_real_capture_shard_selection(monkeypatch, tmp_path):
     assert ds.metadata["revision"] == tmp_path.name
     assert list(ds.metadata["sha256"]) == ["data/test-x3.parquet"]
     assert ds[0]["gt"].shape == (3, 48, 60)
+
+
+@pytest.mark.parametrize("scale", [2, 3, 4])
+def test_hub_training_pairs_keep_registered_pixels(tmp_path, monkeypatch, scale):
+    """Load just the selected V1 shard with the same row schema as the V3 benchmark.
+
+    Args:
+        tmp_path (Path): Local snapshot returned by the Hub mock.
+        monkeypatch (pytest.MonkeyPatch): Redirect downloads and check the requested files.
+        scale (int): Magnification of the original camera captures.
+    """
+    cfg = load_config(f"realsr-rcan-x{scale}")
+    source = replace(cfg.data.train, expected_count=2)
+    cfg = replace(cfg, data=replace(cfg.data, train=source, batch_size=2, workers=0))
+    image = np.random.default_rng(31).integers(0, 150, (213, 241, 3), dtype=np.uint8)
+    rows = [make_image_pair(f"{camera}_001.png", scale, lr_image=image, gt_image=image + 3) | {"camera": camera} for camera in ("Canon", "Nikon")]
+    write_shard(tmp_path, rows, f"train-x{scale}.parquet")
+    write_shard(tmp_path, [{"invalid": True}], f"test-x{scale}.parquet")
+
+    def snapshot(dataset, *, repo_type, revision, allow_patterns):
+        """Check the pinned training request and return the mock snapshot.
+
+        Args:
+            dataset (str): Requested Hub repository.
+            repo_type (str): Type of Hub resource.
+            revision (str): Pinned snapshot.
+            allow_patterns (list[str]): Files allowed in this request.
+
+        Returns:
+            str: Path to the snapshot on disk.
+        """
+        assert (dataset, repo_type, revision) == ("ChangyuLiu/RealSRV1", "dataset", source.revision)
+        assert allow_patterns == [f"data/train-x{scale}.parquet", "data/train-[0-9]*-of-*.parquet"]
+        return str(tmp_path)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("realsr.data.dataset.snapshot_download", snapshot)
+    pairs = TrainingDataset(cfg)
+    assert list(pairs.metadata["sha256"]) == [f"data/train-x{scale}.parquet"]
+    assert pairs.spatial_scale == 1 and pairs.scale == scale
+    for pair in (pairs[0], pairs[1]):
+        assert pair["lr"].shape == pair["gt"].shape == (3, 192, 192)
+        torch.testing.assert_close(pair["gt"], pair["lr"] + 3)
+    with pytest.raises(ValueError, match="size mismatch"):
+        PairedImageDataset(replace(source, same_size=False), scale)[0]
+    Path(tmp_path, "data", f"train-x{scale}.parquet").unlink()
+    with pytest.raises(FileNotFoundError, match="train Parquet"):
+        TrainingDataset(cfg)
 
 
 def test_mixed_scale_numbered_shards(tmp_path):
@@ -152,7 +200,7 @@ def test_paper_pairs_keep_the_registered_grid(tmp_path, scale):
         scale (int): Camera scale, independent of the stored pixel dimensions.
     """
     cfg = load_config(f"realsr-rcan-x{scale}")
-    source = replace(cfg.data.train, dataset=str(tmp_path), expected_count=2)
+    source = replace(cfg.data.train, dataset=str(tmp_path), revision=None, expected_count=2)
     image = np.random.default_rng(7).integers(0, 200, (205, 221, 3), dtype=np.uint8)
     for camera in ("Canon", "Nikon"):
         for split, offset in (("Train", 1), ("Test", 2)):

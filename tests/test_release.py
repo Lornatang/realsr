@@ -12,14 +12,18 @@
 # limitations under the License.
 # ==============================================================================
 import os
+from collections import Counter
 from importlib.resources import files
 from urllib.request import urlopen
 
+import pyarrow.parquet as pq
 import pytest
 import torch
+from huggingface_hub import hf_hub_download
 
+from datasets import Features, Image, Value
 from realsr import load_config
-from realsr.data.dataset import PairedImageDataset
+from realsr.data.dataset import PairedImageDataset, TrainingDataset
 from realsr.utils.checkpoint import load_model
 from realsr.utils.files import RELEASE_URL, download_weights
 
@@ -81,3 +85,30 @@ def test_real_capture_pairs(scale):
         assert len(indices) == 50
         pair = dataset[indices[0]]
         assert pair["gt"].shape[1:] == tuple(dim * scale for dim in pair["lr"].shape[1:])
+
+
+@pytest.mark.parametrize("scale,canon,nikon", [(2, 71, 82), (3, 102, 102), (4, 71, 77)])
+def test_real_training_shard(scale, canon, nikon):
+    """Verify the hosted split, paired Image columns, camera counts and registered crops.
+
+    Args:
+        scale (int): Optical scale of the selected Hub shard.
+        canon (int): Number of Canon training pairs.
+        nikon (int): Number of Nikon training pairs.
+    """
+    config = load_config(f"realsr-rcan-x{scale}")
+    source = config.data.train
+    filename = f"data/train-x{scale}.parquet"
+    dataset = TrainingDataset(config)
+    assert dataset.metadata["revision"] == source.revision
+    assert list(dataset.metadata["sha256"]) == [filename]
+    path = hf_hub_download(source.dataset, filename, repo_type="dataset", revision=source.revision)
+    assert Features.from_arrow_schema(pq.read_schema(path)) == Features(
+        filename=Value("string"), scale=Value("int16"), degradation=Value("string"), camera=Value("string"), lr=Image(), gt=Image()
+    )
+    cameras = pq.read_table(path, columns=["camera"])["camera"].to_pylist()
+    assert Counter(cameras) == {"Canon": canon, "Nikon": nikon}
+    assert all(name.startswith(f"{camera}_") for name, camera in zip(dataset.names, cameras, strict=True))
+    for camera in ("Canon", "Nikon"):
+        pair = dataset[cameras.index(camera)]
+        assert pair["lr"].shape == pair["gt"].shape == (3, 192, 192)

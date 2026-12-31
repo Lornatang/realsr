@@ -138,7 +138,7 @@ class PairedImageDataset(Dataset):
         if type(scale) is not int or scale not in SUPPORTED_SCALES:
             raise ValueError(f"Unsupported scale: {scale}")
         self.scale = scale
-        self.spatial_scale = scale
+        self.spatial_scale = 1 if source.same_size else scale
         root = Path(source.dataset)
         split = source.split
         shard = f"{split}-x{scale}.parquet"
@@ -160,6 +160,8 @@ class PairedImageDataset(Dataset):
         if paths:
             self.rows = _read_parquet(paths, source, scale)
             self.names = self.rows["filename"].to_pylist()
+        elif revision is not None:
+            raise FileNotFoundError(f"No {split} Parquet shards for x{scale} in {source.dataset} at {revision}")
         else:
             self.paths = _paper_pairs(root, split, scale)
             if self.paths:

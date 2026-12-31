@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from math import isfinite
 from pathlib import Path
 
@@ -47,6 +47,7 @@ class DatasetSource:
         revision (str | None): Hub commit, tag or branch. Leave unset for local snapshots.
         degradation (str): Required acquisition label for Parquet pairs.
         expected_count (int | None): Optional pair count at the selected scale.
+        same_size (bool): Require LR and HR images on the same pixel grid, as in RealSR V1 and V2.
     """
 
     dataset: str
@@ -54,6 +55,7 @@ class DatasetSource:
     revision: str | None = None
     degradation: str = "real_capture"
     expected_count: int | None = None
+    same_size: bool = False
 
     def __post_init__(self) -> None:
         """Validate the source fields before resolving any files.
@@ -72,11 +74,31 @@ class DatasetSource:
             raise ValueError("Expected a degradation label")
         if self.expected_count is not None:
             _validate_int("expected_count", self.expected_count)
+        if type(self.same_size) is not bool:
+            raise ValueError("same_size must be boolean")
 
     @property
     def name(self) -> str:
         """The repository or directory basename used in evaluation reports."""
         return Path(self.dataset).name
+
+
+def resolve_dataset(dataset: str, base: DatasetSource | None = None) -> DatasetSource:
+    """Resolve a dataset override without carrying counts or revisions across RealSR versions.
+
+    Args:
+        dataset (str): Hub ID or local dataset root.
+        base (DatasetSource | None): Training source to override. Omit for a new test source.
+
+    Returns:
+        DatasetSource: The requested split with the matching image dimensions.
+    """
+    if base is not None and dataset == base.dataset:
+        return base
+    same_size = {"ChangyuLiu/RealSRV1": True, "ChangyuLiu/RealSRV2": True, "ChangyuLiu/RealSRV3": False}
+    if dataset in same_size:
+        return DatasetSource(dataset, split=base.split if base else "test", same_size=same_size[dataset])
+    return replace(base, dataset=dataset, revision=None) if base else DatasetSource(dataset)
 
 
 @dataclass(frozen=True)
@@ -294,12 +316,12 @@ class Config:
     loss: LossConfig = LossConfig()
 
     def __post_init__(self) -> None:
-        """Require divisible HR patches so network outputs align with targets.
+        """Require divisible HR patches when the LR image is smaller.
 
         Raises:
-            ValueError: If patch_size is not divisible by the upscale factor.
+            ValueError: If the HR patch cannot be mapped to an integer LR patch.
         """
-        if self.data.patch_size % self.model.upscale_factor:
+        if not self.data.train.same_size and self.data.patch_size % self.model.upscale_factor:
             raise ValueError("data.patch_size must be divisible by model.upscale_factor")
 
     @property
@@ -315,6 +337,10 @@ class Config:
                 The target epoch, logging, I/O settings and initial weights may change between invocations.
         """
         settings = asdict(self)
+        # Keep the original resume settings for scaled pairs from older recipes.
+        for source in (settings["data"]["train"], *settings["evaluation"]["benchmarks"]):
+            if not source["same_size"]:
+                del source["same_size"]
         for section, name in (
             ("model", "initial_weights"),
             ("train", "epochs"),

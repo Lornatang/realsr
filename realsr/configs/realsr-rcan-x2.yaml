@@ -9,8 +9,11 @@ model:
 
 data:
   train:
-    dataset: ./datasets/RealSR (ICCV2019)
+    dataset: ChangyuLiu/RealSRV1
     split: train
+    revision: 3763d7db1e679c9667a2ee930b0aace145eb07f7
+    degradation: real_capture
+    same_size: true
     expected_count: 153
   patch_size: 192
   batch_size: 16
@@ -39,8 +42,8 @@ evaluation:
   selection_metric: psnr
   y_only: true
   benchmarks:
-    - dataset: ChangyuLiu/RealSR
+    - dataset: ChangyuLiu/RealSRV3
       split: test
-      revision: 3a2afb9d842eb6020afbe5764c544fb751e01671
+      revision: 3feaa8a148ac2f7990d598eb91c5dab5353b3f88
       degradation: real_capture
       expected_count: 100

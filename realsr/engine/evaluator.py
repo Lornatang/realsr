@@ -20,7 +20,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from realsr.config import Config, DatasetSource, load_config
+from realsr.config import Config, load_config, resolve_dataset
 from realsr.data.dataset import PairedImageDataset
 from realsr.metrics.quality import EvaluationResult, compute_psnr_ssim
 from realsr.utils.checkpoint import load_model
@@ -118,7 +118,7 @@ def evaluate(
     if datasets is not None:
         sources = {src.name: src for src in recipe.evaluation.benchmarks}
         sources.update({src.dataset: src for src in recipe.evaluation.benchmarks})
-        selected = tuple(sources.get(name) or DatasetSource(name) for name in datasets)
+        selected = tuple(sources.get(name) or resolve_dataset(name) for name in datasets)
         recipe = replace(recipe, evaluation=replace(recipe.evaluation, benchmarks=selected))
     target = select_device(device)
     model = load_model(weights or WEIGHTS[recipe.name], target, scale=recipe.model.upscale_factor)

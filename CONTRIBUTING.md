@@ -70,7 +70,8 @@ Add numerical regression tests when changing image conversions, reconstruction o
 
 Keep datasets, training runs and weight files out of Git. Verify the release assets against the packaged
 [SHA-256 manifest](realsr/SHA256SUMS). The integration suite checks the public manifest, all three models
-and the paired RealSR V3 test shards. The first run downloads about 970 MB.
+and the pinned RealSR V1 training and V3 test shards. It verifies the paired image schema, camera counts
+and crop dimensions. The first run downloads about 3.1 GB.
 
 ```bash
 REALSR_RELEASE_TESTS=1 uv run --no-sync python -m pytest -q tests/test_release.py

@@ -32,13 +32,18 @@ def test_scale_recipes(scale, count):
     assert cfg.name == f"realsr-rcan-x{scale}"
     assert cfg.model == ModelConfig(upscale_factor=scale)
     assert (cfg.model.channels, cfg.model.num_rg, cfg.model.num_rcab, cfg.model.reduction) == (64, 10, 20, 16)
-    assert cfg.data.train == DatasetSource("./datasets/RealSR (ICCV2019)", "train", expected_count=count)
+    source = cfg.data.train
+    assert source.dataset == "ChangyuLiu/RealSRV1" and source.split == "train"
+    assert source.expected_count == count and source.same_size
+    assert source.revision is not None and len(source.revision) == 40
     assert cfg.data.patch_size == 192 and cfg.data.patch_size % scale == 0
     assert cfg.data.batch_size == 16
     assert cfg.train.epochs == 1000 and cfg.train.ema_decay == 0.99998
     assert (cfg.optimizer.lr, cfg.optimizer.step_size, cfg.optimizer.gamma) == (1e-4, 200, 0.5)
     assert cfg.loss.pixel == 1.0
-    assert cfg.evaluation.benchmarks == (DatasetSource("ChangyuLiu/RealSR", "test", "3a2afb9d842eb6020afbe5764c544fb751e01671", "real_capture", 100),)
+    (benchmark,) = cfg.evaluation.benchmarks
+    assert benchmark.revision is not None and len(benchmark.revision) == 40
+    assert benchmark == DatasetSource("ChangyuLiu/RealSRV3", "test", benchmark.revision, "real_capture", 100)
     assert cfg.evaluation.selection_metric == "psnr" and cfg.evaluation.y_only
     assert load_config(cfg) is cfg
 
@@ -69,7 +74,7 @@ def test_recipe_round_trip(tmp_path, sample_config):
         ("train", "ema_decay", 1.0),
         ("data", "workers", -1),
         ("data", "batch_size", 0),
-        ("data", "patch_size", 7),
+        ("data", "patch_size", 0),
         ("model", "upscale_factor", 5),
         ("model", "channels", 0),
         ("model", "reduction", 100),
@@ -111,8 +116,23 @@ def test_patch_size_must_be_divisible_by_scale(scale, patch_size):
         patch_size (int): HR patch side.
     """
     base = load_config()
+    registered = replace(base, model=replace(base.model, upscale_factor=scale), data=replace(base.data, patch_size=patch_size))
     with pytest.raises(ValueError, match="divisible"):
-        replace(base, model=replace(base.model, upscale_factor=scale), data=replace(base.data, patch_size=patch_size))
+        replace(registered, data=replace(registered.data, train=replace(registered.data.train, same_size=False)))
+
+
+def test_registered_grid_is_part_of_resume_settings(sample_config):
+    """Reject changes to the input grid while preserving old scaled-pair checkpoint settings.
+
+    Args:
+        sample_config (Config): Scaled-pair recipe with a training split and two benchmarks.
+    """
+    source = sample_config.data.train
+    assert "same_size" not in sample_config.build_resume_settings()["data"]["train"]
+    updated = replace(sample_config, data=replace(sample_config.data, train=replace(source, same_size=True)))
+    assert updated.build_resume_settings()["data"]["train"]["same_size"] is True
+    with pytest.raises(ValueError, match="same_size"):
+        replace(source, same_size="false")
 
 
 def test_resume_settings(sample_config):

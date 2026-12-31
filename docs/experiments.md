@@ -4,56 +4,79 @@
 
 ### RealSR V1
 
-The three training recipes use [RealSR V1](https://github.com/csjcai/RealSR#dataset), the release
-used in the [ICCV 2019 paper](https://csjcai.github.io/papers/RealSR.pdf). Table 1 gives the number
-of pairs per camera and scale. Section 5 holds out 15 pairs per camera at each scale. The archive
-contains 204 training scenes, with different numbers of usable pairs at each scale.
+Training uses the `train` split from [ChangyuLiu/RealSRV1][train] on Hugging Face.
+It contains the registered training pairs from both cameras, as described in
+[Table 1 and Section 5 of the ICCV 2019 paper](https://csjcai.github.io/papers/RealSR.pdf). There are
+204 training scenes. The number of usable pairs varies by scale. The 15 held-out pairs per camera
+and scale from V1 are excluded from training.
 
-| Scale | Canon Train | Nikon Train | Total Train | Total Test |
-| --- | ---: | ---: | ---: | ---: |
-| 2× | 71 | 82 | 153 | 30 |
-| 3× | 102 | 102 | 204 | 30 |
-| 4× | 71 | 77 | 148 | 30 |
+| Scale | Canon | Nikon | Training pairs | Training shard |
+| --- | ---: | ---: | ---: | --- |
+| 2× | 71 | 82 | 153 | `data/train-x2.parquet` |
+| 3× | 102 | 102 | 204 | `data/train-x3.parquet` |
+| 4× | 71 | 77 | 148 | `data/train-x4.parquet` |
 
-Download [RealSR (ICCV2019).tar.gz](https://drive.google.com/file/d/1gKnm9BdgyqISCTDAbGbpVitT-QII_unw/view).
-The archive has SHA-256 `7703a18501a0cd0f9ac079ced1267a2af3b91a636efc800416da3615da098abf`.
-Run these commands from the repository root, adjusting the archive path as needed.
+V1 stores each LR capture on the HR pixel grid. The optical scale selects the shard and the model.
+With `data.train.same_size: true`, the loader checks that both dimensions match and takes the same
+192 × 192 crop from each image. The network skips its initial enlargement. For a direct call on
+an already registered tensor, use `model(lr, same_size=True)`.
 
-```bash
-mkdir -p datasets
-tar -xzf "$HOME/Downloads/RealSR (ICCV2019).tar.gz" -C datasets
-realsr train --config realsr-rcan-x4
-```
+### Dataset versions
 
-The loader pairs images by camera and scene number in the selected scale directory.
-Keep the original names and capitalization. For example, the 4× recipe reads these paths.
+Each version has separate `train` and `test` splits. The counts below refer to image pairs.
 
-```text
-datasets/RealSR (ICCV2019)/
-├── Canon/Train/4/
-│   ├── Canon_001_LR4.png
-│   └── Canon_001_HR.png
-└── Nikon/Train/4/
-    ├── Nikon_039_LR4.png
-    └── Nikon_039_HR.png
-```
+| Dataset | Train (2× / 3× / 4×) | Test per scale | `same_size` |
+| --- | ---: | ---: | --- |
+| [ChangyuLiu/RealSRV1][train] | 153 / 204 / 148 | 30 | `true` |
+| [ChangyuLiu/RealSRV2][extended] | 406 / 459 / 400 | 100 | `true` |
+| [ChangyuLiu/RealSRV3](https://huggingface.co/datasets/ChangyuLiu/RealSRV3) | 406 / 459 / 400 | 100 | `false` |
 
-V1 stores each LR capture on the HR pixel grid. The optical scale selects the files and the model.
-The loader takes the same 192 × 192 crop from each side, and the network skips its initial enlargement.
-For a direct call on a registered V1 tensor, use `model(lr, same_size=True)`. Prediction on an ordinary
-low-resolution photograph still enlarges it by the model's scale.
-The packaged recipes check the total number of training pairs for the selected scale. Only `Train`
-supplies optimizer updates. The separate `Test` folders are available for explicit evaluation.
+V1 and V2 store LR and GT at equal dimensions. In V3, each GT dimension is `scale` times the
+corresponding LR dimension. V2 and V3 share all 1,565 pair names and scales within their splits,
+but 535 of the GT images have different dimensions across versions. Keep both images from the
+same row and version.
+
+The [pinned V3 test split][test] contains 50 Canon and 50 Nikon pairs at each scale. The README table reports
+the released weights on this split. Scores used for checkpoint selection are validation results.
+Report the versions separately because their test sets can include the same scenes.
+
+To select another version, pass its full Hub ID. For example, these commands train on V2
+and evaluate the released weights on V1. The training command keeps the recipe's V3 validation set.
 
 ```bash
-realsr train --config realsr-rcan-x4 --train-dataset "/data/RealSR (ICCV2019)"
-realsr evaluate --config realsr-rcan-x4 --datasets "/data/RealSR (ICCV2019)"
+realsr train --config realsr-rcan-x4 --train-dataset ChangyuLiu/RealSRV2
+realsr evaluate --config realsr-rcan-x4 --datasets ChangyuLiu/RealSRV1
 ```
 
-Training uses the project's RealSR-RCAN architecture, loss and epoch schedule. The default
-validation and standalone benchmark remain on the pinned RealSR V3 test split. Treat its scores
-as validation results when selecting checkpoints. Report V1 and V3 separately because their
-test sets can include the same scenes. The README table reports the released weights.
+Selecting a different RealSR version uses that repository's current revision, image dimensions
+and pair count. To repeat a run, keep its saved configuration and pin the revisions in `data.json`.
+
+### Parquet
+
+`realsr train` fetches only the selected scale's training and test shards. For example, the 4×
+recipe requests `data/train-x4.parquet` from V1 and `data/test-x4.parquet` from V3. Standalone
+`realsr evaluate` only requests the test shard. Each recipe pins the two repositories independently.
+
+All three versions use the same schema. Each row embeds PNG bytes for one LR/GT pair.
+The key is `(filename, scale)` within each split. Scene numbers are independent across splits.
+
+| Column | Type | Contents |
+| --- | --- | --- |
+| `filename` | string | Shared pair name, such as `Canon_001.png` |
+| `scale` | int16 | Optical scale, 2, 3 or 4 |
+| `degradation` | string | `real_capture` |
+| `camera` | string | `Canon` or `Nikon` |
+| `lr` | Image | Low-resolution camera capture |
+| `gt` | Image | Registered reference from the same row |
+
+Use `HF_HOME` to choose a cache location. Once the required files are cached, set
+`HF_HUB_OFFLINE=1` to reuse them offline. The run's `data.json` records the resolved revisions,
+image counts and SHA-256 digests of the selected shards.
+
+For a custom snapshot, the reader accepts scale-specific files or a complete sequence such as
+`data/train-00000-of-00002.parquet` and `data/train-00001-of-00002.parquet`. It filters numbered
+shards by scale. A local snapshot root must contain `data/` and omit `revision`. Parquet files
+take precedence over image folders.
 
 ### Local images
 
@@ -84,40 +107,12 @@ data:
   train:
     dataset: ./datasets/RealSR_V3
     split: train
+    same_size: false
 ```
 
-The `--train-dataset` override changes the training root and clears its revision. It retains the
-configured split and count. To use local data for validation, change `evaluation.benchmarks` in
-the [recipe](../realsr/configs/realsr-rcan-x4.yaml).
-
-### Parquet
-
-A Hub repository ID or local snapshot root can supply scaled pairs for either split. For scale 3, the reader prefers
-`data/train-x3.parquet` or `data/test-x3.parquet`. It also supports complete numbered splits such as
-`data/train-00000-of-00002.parquet` and `data/train-00001-of-00002.parquet`, filtered by the integer scale.
-Parquet takes precedence over loose files under the same root.
-
-| Column | Required contents |
-| --- | --- |
-| `filename` | Unique image basename at the selected scale |
-| `scale` | Integer 2, 3 or 4 |
-| `degradation` | Acquisition label matching the recipe, normally `real_capture` |
-| `lr`, `gt` | Image structs containing embedded `bytes` for the two images in the row |
-
-The [RealSR V3 snapshot](https://huggingface.co/datasets/ChangyuLiu/RealSR/tree/3a2afb9d842eb6020afbe5764c544fb751e01671)
-also includes a `camera` column. It provides only the test split. The recipes use its 100 registered pairs
-per scale for validation. For a custom split, edit the source and optional per-scale `expected_count`.
-Omit `revision` for local snapshots. Hub snapshots can be pinned by commit.
-
-```yaml
-evaluation:
-  selection_metric: psnr
-  y_only: true
-  benchmarks:
-    - dataset: ./datasets/RealSR_V3
-      split: test
-      degradation: real_capture
-```
+For a local path, `--train-dataset` changes the training root and clears its revision. It retains
+the configured split, count and `same_size` setting. To use local data for validation, change
+`evaluation.benchmarks` in the [recipe](../realsr/configs/realsr-rcan-x4.yaml).
 
 Training rejects byte-identical images shared with a validation source. This check cannot detect all
 re-encoded copies, crops or overlapping scenes. Verify the scene split before comparing experiments.
@@ -170,7 +165,7 @@ or initialization. For a legacy `state_dict` without a recognized digest, specif
 ## Evaluation protocol
 
 For V3 and smaller LR inputs, the network first enlarges RGB input with nearest-neighbor interpolation.
-For V1 camera folders, the input already has the target size. The network pads the right and bottom
+For V1 training pairs, the input already has the target size. The network pads the right and bottom
 edges by replication as needed for 4× pixel unshuffle, then crops the reconstruction to the requested
 size. The full RCAN trunk sees the entire image. Pixel kernels and SSIM are evaluated in overlapping
 strips with enough context for their local filters. Explicit `predict --tile-size` also partitions the
@@ -260,3 +255,7 @@ cropped Nikon images to 228 × 228 HR patches. The exact inputs used for the old
 | 2× | 34.15 | 0.913 |
 | 3× | 31.28 | 0.858 |
 | 4× | 29.68 | 0.820 |
+
+[train]: https://huggingface.co/datasets/ChangyuLiu/RealSRV1/tree/3763d7db1e679c9667a2ee930b0aace145eb07f7
+[extended]: https://huggingface.co/datasets/ChangyuLiu/RealSRV2
+[test]: https://huggingface.co/datasets/ChangyuLiu/RealSRV3/tree/3feaa8a148ac2f7990d598eb91c5dab5353b3f88

@@ -10,8 +10,8 @@
   interpolation on the same full images or center crops.
 - Use PyTorch window views for the per-pixel kernels. Handle arbitrary input dimensions by padding
   the expanded image and cropping the final reconstruction.
-- Train all three recipes on the original RealSR V1 camera folders. Use both registered images at
-  their stored size and stream the pinned RealSR V3 test split for full-image validation.
+- Train all three recipes on registered pairs from the pinned `ChangyuLiu/RealSRV1` train split.
+  Use the `ChangyuLiu/RealSRV3` test split for full-image validation.
 - Read custom LR/HR pairs by filename or Parquet row and apply aligned random crops during training.
 - Add CPU, CUDA and distributed training, EMA validation, independent best PSNR and SSIM exports,
   and epoch checkpoints with random streams and data provenance.
@@ -27,7 +27,7 @@
 | `inference.py` | `realsr predict --input assets/nikon_lr.png --output results/nikon.png` |
 | `test.py` | `realsr evaluate --config realsr-rcan-x4` |
 | `train.py` | `realsr train --config realsr-rcan-x4` |
-| `scripts/run.py` | Extract the [RealSR V1 archive](docs/experiments.md#realsr-v1) into `datasets/` |
+| `scripts/run.py` | Training and evaluation fetch the required [Hugging Face shards](docs/experiments.md#parquet) automatically |
 | `model.RealSRRCAN` | `realsr.RealSRRCAN` |
 
 Use legacy `state_dict` archives for inference or initialization. Resume training from a new

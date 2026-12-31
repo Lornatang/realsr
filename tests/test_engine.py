@@ -322,6 +322,41 @@ def test_cli_runs_training_evaluation_and_prediction(tmp_path, sample_config, ca
     assert sorted(p.name for p in output.iterdir()) == ["0.png", "1.png"]
 
 
+def test_cli_selects_versioned_pairs(tmp_path, sample_config, monkeypatch, capsys):
+    """Train on a V2 override and evaluate both image grids from Hub IDs.
+
+    Args:
+        tmp_path (Path): Location of mock Hub snapshots and training outputs.
+        sample_config (Config): A small recipe for scaled training pairs.
+        monkeypatch (pytest.MonkeyPatch): Redirect Hub requests to the mock snapshots.
+        capsys (pytest.CaptureFixture): Captured CLI output.
+    """
+    versions = [f"ChangyuLiu/RealSRV{version}" for version in (1, 2, 3)]
+    gt = np.full((16, 20, 3), 130, dtype=np.uint8)
+    rows = [make_image_pair(f"{camera}_001.png", value=40, gt_image=gt) for camera in ("Canon", "Nikon")]
+    write_shard(tmp_path / versions[1], rows, "train-x2.parquet")
+    for dataset in versions:
+        write_shard(tmp_path / dataset, [make_image_pair() if dataset == versions[2] else rows[0]], "test-x2.parquet")
+
+    def snapshot(dataset, *, repo_type, revision, allow_patterns):
+        """Resolve the selected version without inheriting the original revision."""
+        assert repo_type == "dataset" and dataset in versions and revision is None
+        assert allow_patterns[0] in ("data/train-x2.parquet", "data/test-x2.parquet")
+        return str(tmp_path / dataset)
+
+    monkeypatch.setattr("realsr.data.dataset.snapshot_download", snapshot)
+    recipe = tmp_path / "config.yaml"
+    source = replace(sample_config.data.train, dataset=versions[2], revision="pinned")
+    recipe.write_text(yaml.safe_dump(asdict(replace(sample_config, data=replace(sample_config.data, train=source)))))
+    main(["train", "--config", str(recipe), "--train-dataset", versions[1], "--device", "cpu", "--output", str(tmp_path)])
+    run = Path(capsys.readouterr().out.strip().splitlines()[-1])
+    metadata = json.loads((run / "data.json").read_text())["train"]
+    assert metadata["dataset"] == versions[1] and metadata["num_images"] == 2
+    main(["evaluate", "--config", str(recipe), "--datasets", *versions, "--weights", str(run / "model.pt"), "--device", "cpu"])
+    scores = json.loads(capsys.readouterr().out)["datasets"]
+    assert {name: metrics["num_images"] for name, metrics in scores.items()} == {"RealSRV1": 1, "RealSRV2": 1, "RealSRV3": 1}
+
+
 def test_tiling_and_mixed_batches(tmp_path, sample_config):
     """Cover odd sizes, mixed dimensions and overlapping paths.
 

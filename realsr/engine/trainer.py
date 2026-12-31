@@ -32,7 +32,7 @@ from torch.optim.lr_scheduler import StepLR
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from torch.utils.data import DataLoader, DistributedSampler
 
-from realsr.config import TRAIN_DIR, Config, load_config
+from realsr.config import TRAIN_DIR, Config, load_config, resolve_dataset
 from realsr.data.dataset import TrainingDataset, build_training_data
 from realsr.metrics.quality import EvaluationResult
 from realsr.models.networks import RealSRRCAN
@@ -268,7 +268,7 @@ def train(
         resume (str | Path | None, optional): Full training checkpoint. A resumed run
             continues in the checkpoint directory and ignores the output argument.
         initial_weights (str | Path | None, optional): Override the initial model for a fresh run.
-        train_dataset (str | Path | None, optional): Override the training dataset root, retaining the recipe split and pair policy.
+        train_dataset (str | Path | None, optional): Select a RealSR version or another root for the training split.
 
     Returns:
         Path: Run directory containing the metrics, checkpoints and exported weights.
@@ -280,7 +280,7 @@ def train(
     """
     recipe = load_config(config)
     if train_dataset is not None:
-        source = replace(recipe.data.train, dataset=str(train_dataset), revision=None)
+        source = resolve_dataset(str(train_dataset), recipe.data.train)
         recipe = replace(recipe, data=replace(recipe.data, train=source))
     if initial_weights is not None:
         if resume:

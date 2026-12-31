@@ -52,15 +52,15 @@ Training exports `best.pt` and `model.pt` in the same format.
 
 ## Datasets
 
-For training, download the [RealSR V1 archive][v1] used by [Cai et al.][paper] and extract it into
-`datasets/`. Keep the [original camera folders](docs/experiments.md#realsr-v1) under
-`datasets/RealSR (ICCV2019)/`. The first evaluation or training run downloads the matching
-RealSR V3 test shard from Hugging Face.
+The recipes download the matching [Parquet shards](docs/experiments.md#parquet) from Hugging Face
+and reuse the local cache. Training uses the RealSR V1 pairs from [Cai et al.][paper].
+Evaluation downloads only the RealSR V3 test shard for the selected scale.
+See [dataset versions](docs/experiments.md#dataset-versions) to select a different RealSR release.
 
 | Dataset | Split | Use |
 | --- | --- | --- |
-| [RealSR V1][v1] | `Train` | 153 pairs at 2×, 204 at 3× and 148 at 4× from Canon and Nikon |
-| [ChangyuLiu/RealSR](https://huggingface.co/datasets/ChangyuLiu/RealSR) | `test` | 50 Canon and 50 Nikon pairs per scale for evaluation and checkpoint selection |
+| [ChangyuLiu/RealSRV1](https://huggingface.co/datasets/ChangyuLiu/RealSRV1) | `train` | 153 Canon and Nikon pairs at 2×, 204 at 3× and 148 at 4× |
+| [ChangyuLiu/RealSRV3](https://huggingface.co/datasets/ChangyuLiu/RealSRV3) | `test` | 50 Canon and 50 Nikon pairs per scale for evaluation and checkpoint selection |
 
 ## Evaluate
 
@@ -105,9 +105,8 @@ python -m pip install -e ".[train]"
 realsr train --config realsr-rcan-x4
 ```
 
-Use `realsr-rcan-x2` or `realsr-rcan-x3` to train at another scale. Pass `--train-dataset` to select
-the extracted directory if it is elsewhere. To fine-tune, supply the matching model with
-`--initial-weights`. The CLI prints the run directory when training finishes.
+Use `realsr-rcan-x2` or `realsr-rcan-x3` to train at another scale. To fine-tune, supply the matching
+model with `--initial-weights`. The CLI prints the run directory when training finishes.
 
 ### Distributed training
 
@@ -168,4 +167,3 @@ The project is distributed under the [Apache License 2.0](LICENSE).
 
 [paper]: https://openaccess.thecvf.com/content_ICCV_2019/papers/Cai_Toward_Real-World_Single_Image_Super-Resolution_A_New_Benchmark_and_a_ICCV_2019_paper.pdf
 [release]: https://github.com/Lornatang/realsr/releases/tag/v1.0.0
-[v1]: https://drive.google.com/file/d/1gKnm9BdgyqISCTDAbGbpVitT-QII_unw/view
