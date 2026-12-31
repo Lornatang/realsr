@@ -48,6 +48,12 @@ def _build_gaussian_kernel(device: torch.device) -> torch.Tensor:
     return (weights / weights.sum()).to(device)
 
 
+def rgb_to_y(rgb: torch.Tensor) -> torch.Tensor:
+    """Convert a normalized NCHW RGB batch to unrounded limited-range BT.601 luminance."""
+    weights = rgb.new_tensor([[65.481], [128.553], [24.966]])
+    return ((rgb.permute(0, 2, 3, 1) @ weights).permute(0, 3, 1, 2) + 16) / 255
+
+
 def compute_psnr_ssim(sr: torch.Tensor, gt: torch.Tensor, border: int, y_only: bool = True) -> tuple[torch.Tensor, torch.Tensor]:
     """Measure PSNR and SSIM after optional BT.601 luminance conversion.
 
@@ -71,8 +77,7 @@ def compute_psnr_ssim(sr: torch.Tensor, gt: torch.Tensor, border: int, y_only: b
     if border:
         sr, gt = (image[..., border:-border, border:-border] for image in (sr, gt))
     if y_only and sr.size(1) == 3:
-        weights = sr.new_tensor([[65.481], [128.553], [24.966]])
-        sr, gt = (((image.permute(0, 2, 3, 1) @ weights).permute(0, 3, 1, 2) + 16) / 255 for image in (sr, gt))
+        sr, gt = rgb_to_y(sr), rgb_to_y(gt)
     x, y = sr.double() * 255, gt.double() * 255
     mse = ((x - y).square() + 1e-8).mean((1, 2, 3))
     psnr = 10 * torch.log10(255.0**2 / mse)

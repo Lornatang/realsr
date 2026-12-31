@@ -1,118 +1,165 @@
 # RealSR
 
-Upscale RGB photographs by 2×, 3× or 4× with RealSR-RCAN in PyTorch. Each scale has its own
-[pretrained weights](#pretrained-weights) and [training recipe](realsr/configs/). The model predicts
-a separate 5 × 5 filter for each pixel and color channel at three levels of a Laplacian pyramid.
+Upscale RGB photographs by 2×, 3× or 4× with RealSR-RCAN in PyTorch. The network combines residual
+channel attention with the Laplacian pyramid approach in [Cai et al.][paper]. It predicts a 5 × 5
+filter for each pixel and color channel at three resolutions.
 
-[Prediction](#quick-start) · [Evaluation](#evaluate) · [Training](#train) ·
+[Model weights](#model-weights) · [Datasets](#datasets) · [Benchmarks](#benchmark-results) ·
 [Experiments](docs/experiments.md) · [Development](CONTRIBUTING.md)
 
 ## Quick start
 
-Use Python 3.13.x and PyTorch 2.16.0 or later. From the repository root, install the package,
-download the 4× model and upscale the bundled Nikon example.
+Use Python 3.13.x and PyTorch 2.16.0 or later.
+Download the 4× model and upscale the sample Nikon photograph.
 
 ```bash
+git clone https://github.com/Lornatang/realsr.git
+cd realsr
 python -m pip install -e .
 realsr download realsr-rcan-x4
 realsr predict --input assets/nikon_lr.png --output results/nikon-x4.png
 ```
 
 <table>
-<tr><th>Input (737 × 412)</th><th>Original 4× example (2948 × 1648)</th></tr>
+<tr><th>Input (737 × 412)</th><th>RealSR-RCAN 4× (2948 × 1648)</th></tr>
 <tr>
-<td><img src="assets/nikon_lr.png" width="360" alt="Original Nikon photograph"></td>
-<td><img src="assets/nikon_sr.png" width="360" alt="Bundled RealSR-RCAN 4× reconstruction"></td>
+<td><img src="assets/nikon_lr.png" width="360" alt="Low-resolution Nikon photograph"></td>
+<td><img src="assets/nikon_sr.png" width="360" alt="Nikon photograph upscaled by RealSR-RCAN at 4×"></td>
 </tr>
 </table>
 
-The same commands work through `python -m realsr`. Device selection defaults to CUDA when available
-and CPU otherwise. Use `--device cpu` or `--device cuda:0` to choose a device.
+Prediction defaults to the 4× model. Use `--scale 2` or `--scale 3` after downloading the matching
+model. Pass `--weights` to select a training export. For large images, `--tile-size 128` adds
+32 input pixels of context per side. Channel attention can produce slightly different results on tiles.
 
-```bash
-realsr download all
-realsr predict --scale 2 --input assets/nikon_lr.png --output results/nikon-x2.png
-realsr predict --scale 3 --input photos --output results/photos --batch-size 2
-realsr predict --scale 4 --input assets/nikon_lr.png --output results/tiled.png --tile-size 128 --tile-overlap 32
-```
+Prediction uses FP16 on CUDA and FP32 on CPU. Select a device with `--device cpu` or `--device cuda:1`.
+Use `--batch-size` to process same-sized images in a folder together.
 
-Folder prediction groups equal-sized images within each batch. Tiling processes one image at a time and
-uses 32 low-resolution pixels of context per edge by default. A tile has its own channel attention
-statistics, so it can produce slightly different results from full-image inference.
+## Model weights
 
-## Pretrained weights
+[Release v1.0.0][release] provides one standalone model per scale.
+`realsr download all` saves them in `results/pretrained_models/` and checks each file against the
+[SHA-256 manifest](realsr/SHA256SUMS). It reuses verified files and stops on a mismatch.
 
-The downloader uses the [original Google Drive archives][weights] and verifies the full
-[SHA-256 digest](realsr/SHA256SUMS) before publishing each file under `results/pretrained_models/`.
-It reuses verified files and leaves conflicting files untouched.
-
-| Scale | Recipe and download name | Original archive |
+| Scale | Recipe and download name | Weight file |
 | --- | --- | --- |
-| 2× | [`realsr-rcan-x2`](realsr/configs/realsr-rcan-x2.yaml) | [`RealSR_RCAN_x2-RealSR_V3-b8326cb6.pth.tar`][x2] |
-| 3× | [`realsr-rcan-x3`](realsr/configs/realsr-rcan-x3.yaml) | [`RealSR_RCAN_x3-RealSR_V3-1b181748.pth.tar`][x3] |
-| 4× | [`realsr-rcan-x4`](realsr/configs/realsr-rcan-x4.yaml) | [`RealSR_RCAN_x4-RealSR_V3-e52b03e4.pth.tar`][x4] |
+| 2× | `realsr-rcan-x2` | [realsr-rcan-x2.pt](https://github.com/Lornatang/realsr/releases/download/v1.0.0/realsr-rcan-x2.pt) |
+| 3× | `realsr-rcan-x3` | [realsr-rcan-x3.pt](https://github.com/Lornatang/realsr/releases/download/v1.0.0/realsr-rcan-x3.pt) |
+| 4× | `realsr-rcan-x4` | [realsr-rcan-x4.pt](https://github.com/Lornatang/realsr/releases/download/v1.0.0/realsr-rcan-x4.pt) |
 
-With `--weights`, prediction reads the scale from a training export or identifies an original archive
-by its checksum. The three networks have identical parameter shapes. Supply `--scale` for an unrecognized
-legacy `state_dict` archive from the default architecture.
+The [loader](realsr/utils/checkpoint.py) reads `kind="realsr.model.v1"`, `architecture` and `parameters`.
+Training exports `best.pt` and `model.pt` in the same format.
+
+## Datasets
+
+The first evaluation or training run downloads the matching RealSR V3 test shard from Hugging Face.
+Supply [local training pairs](docs/experiments.md#local-images) or a [Parquet snapshot](docs/experiments.md#parquet)
+for training.
+
+| Dataset | Split | Use |
+| --- | --- | --- |
+| [RealSR V3](https://github.com/csjcai/RealSR#dataset) | `train` | Registered LR and HR pairs under `datasets/RealSR_V3/train/x{scale}/` |
+| [ChangyuLiu/RealSR](https://huggingface.co/datasets/ChangyuLiu/RealSR) | `test` | 50 Canon and 50 Nikon pairs per scale for evaluation and checkpoint selection |
 
 ## Evaluate
 
-Install the data dependencies and evaluate the matching model on [ChangyuLiu/RealSR][benchmark].
-Each recipe pins the same snapshot and requests the shard for one scale. The test split contains
-50 Canon and 50 Nikon pairs per scale. Training uses a separate source.
+Download the three models and evaluate each with its matching [recipe](realsr/configs/).
 
 ```bash
 python -m pip install -e ".[data]"
-realsr evaluate --config realsr-rcan-x4
-realsr evaluate --config realsr-rcan-x3 --output results/eval/x3
-realsr evaluate --config realsr-rcan-x2 --weights results/best.pt --datasets ./datasets/RealSR_V3
+realsr download all
+for model in realsr-rcan-x2 realsr-rcan-x3 realsr-rcan-x4; do
+  realsr evaluate --config "$model" --device cpu
+done
 ```
 
-Evaluation runs on full images in FP32, removes a border equal to the scale and reports mean per-image
-PSNR and SSIM on BT.601 luminance. `--output` saves the corresponding RGB images. See the
-[measurement protocol and historical results](docs/experiments.md#evaluation) before comparing scores.
+Use `--weights` to score a training export, `--datasets` to select benchmarks and `--output` to save
+predictions. The evaluator runs full images in FP32 and removes `scale` pixels from each edge
+before scoring BT.601 luminance.
+
+### Benchmark results
+
+**Measured results on RealSR V3 center crops.** Each [v1.0.0 model][release] processed 100 paired
+crops on CPU in FP32. Each 192 × 192 prediction was scored on its central 144 × 144 pixels.
+See the [crop protocol and reproduction command](docs/experiments.md#pretrained-model-comparison).
+
+Each cell shows **PSNR (dB) / SSIM**. Higher is better for both metrics.
+
+| Model | Scale | Canon | Nikon | RealSR V3 |
+| --- | ---: | ---: | ---: | ---: |
+| RealSR-RCAN | 2× | 35.12 / 0.9281 | 33.96 / 0.8978 | 34.54 / 0.9129 |
+| RealSR-RCAN | 3× | 31.78 / 0.8590 | 31.15 / 0.8358 | 31.46 / 0.8474 |
+| RealSR-RCAN | 4× | 29.89 / 0.8166 | 29.89 / 0.7964 | 29.89 / 0.8065 |
 
 ## Train
 
-Install the training dependencies and supply registered training pairs. The default root is
-`datasets/RealSR_V3`. In the 4× recipe, place matching filenames under `train/x4/LR` and `train/x4/HR`.
-[Camera folders and paired Parquet snapshots](docs/experiments.md#datasets) are also supported.
+The three recipes use aligned 192 × 192 HR crops, a global batch size of 16 and RGB L1 loss.
+Adam starts at a learning rate of 1e-4 and halves it every 200 epochs for 1,000 epochs.
 
 ```bash
 python -m pip install -e ".[train]"
 realsr train --config realsr-rcan-x4
-realsr train --config realsr-rcan-x2 --train-dataset ./data/RealSR_V3
 ```
 
-Each run writes its recipe, data hashes, metrics, logs, portable weights and recovery checkpoint to
-`results/train/<recipe>/<timestamp>/`. Use `best.pt` for prediction and `last.pt` to resume.
-See [experiments](docs/experiments.md#training-and-resume) for initialization, distributed training and resume examples.
+Use `realsr-rcan-x2` or `realsr-rcan-x3` to train at another scale. To fine-tune, supply the matching
+model with `--initial-weights`. The CLI prints the run directory when training finishes.
+
+### Distributed training
+
+```bash
+torchrun --standalone --nproc-per-node=2 --module realsr train --config realsr-rcan-x4 --device cuda
+```
+
+### Resume training
+
+Each run saves its files in `results/train/<recipe>/<timestamp>/`. The default `best.pt` tracks
+validation PSNR. To [resume training](docs/experiments.md#training-and-resume), pass the run's
+`config.yaml` to `--config` and `last.pt` to `--resume`. Keep the same device type and process count.
 
 ## Python API
 
-```python
-from pathlib import Path
+### Prediction
 
+```python
 from realsr import Predictor
 
-predictor = Predictor(scale=4, device="auto")
-image = predictor(Path("assets/nikon_lr.png"))  # HWC uint8 BGR
-predictor.predict("photos", "results/photos")
+predictor = Predictor("results/pretrained_models/realsr-rcan-x4.pt")
+predictor.predict("assets/nikon_lr.png", "results/nikon-x4.png")
 ```
 
-Use `RealSRRCAN` directly for floating-point NCHW RGB tensors in [0, 1].
-The package also exports `Config`, `load_config`, `train` and `evaluate`.
+Pass a file or directory to `predictor.predict()`. For OpenCV arrays, `predictor(image)` accepts and
+returns a `uint8` NumPy array in HWC layout with BGR channels.
 
-## References
+### Evaluation
 
-- Cai et al., [Toward Real-World Single Image Super-Resolution: A New Benchmark and a New Model][paper], ICCV 2019.
-- [RealSR dataset project](https://github.com/csjcai/RealSR) and [kernel prediction implementation](https://github.com/Alan-xw/RealSR).
-- [Apache License 2.0](LICENSE) covers this code. Refer to the upstream terms for the datasets and pretrained weights.
+```python
+from realsr import evaluate
+
+scores = evaluate("realsr-rcan-x4")
+print(scores["mean"]["psnr"])
+```
+
+### Training
+
+```python
+from realsr import train
+
+if __name__ == "__main__":
+    run_dir = train("realsr-rcan-x4")
+```
+
+## Citation
+
+```bibtex
+@inproceedings{cai2019toward,
+    title={Toward Real-World Single Image Super-Resolution: A New Benchmark and a New Model},
+    author={Cai, Jianrui and Zeng, Hui and Yong, Hongwei and Cao, Zisheng and Zhang, Lei},
+    booktitle={Proceedings of the IEEE/CVF International Conference on Computer Vision},
+    year={2019}
+}
+```
+
+The project is distributed under the [Apache License 2.0](LICENSE).
 
 [paper]: https://openaccess.thecvf.com/content_ICCV_2019/papers/Cai_Toward_Real-World_Single_Image_Super-Resolution_A_New_Benchmark_and_a_ICCV_2019_paper.pdf
-[benchmark]: https://huggingface.co/datasets/ChangyuLiu/RealSR/tree/3a2afb9d842eb6020afbe5764c544fb751e01671
-[weights]: https://drive.google.com/drive/folders/10WrsX0vpjMtWctr-GTTFNG5lYcj8vGGf
-[x2]: https://drive.google.com/file/d/1frjqToKRomk9EqwLJaSAHecsfcpWZCg7/view
-[x3]: https://drive.google.com/file/d/1dYEgEdJ5LOuldEI45ivElLhDXDX9HgeD/view
-[x4]: https://drive.google.com/file/d/1G988DPN5oHMwuCG1r-Rz5slTygJ7M5HJ/view
+[release]: https://github.com/Lornatang/realsr/releases/tag/v1.0.0

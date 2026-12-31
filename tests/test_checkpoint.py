@@ -20,7 +20,7 @@ import pytest
 import torch
 
 from realsr.config import ModelConfig
-from realsr.utils import files
+from realsr.utils import checkpoint, files
 from realsr.utils.checkpoint import MODEL_KIND, TrainingProgress, initialize_model, load_model, save_weights
 
 
@@ -124,7 +124,7 @@ def test_download_model_name_and_reuse(tmp_path, monkeypatch, capsys):
     monkeypatch.setitem(files.CHECKSUMS, files.WEIGHTS["realsr-rcan-x4"].name, hashlib.sha256(payload).hexdigest())
 
     def fetch(url, *, timeout):
-        """Require the model asset from this project's original weight archive.
+        """Require the model asset from the tagged release.
 
         Args:
             url (str): Requested weight URL.
@@ -133,7 +133,7 @@ def test_download_model_name_and_reuse(tmp_path, monkeypatch, capsys):
         Returns:
             io.BytesIO: Stream containing the synthetic download payload.
         """
-        assert files.DRIVE_IDS["realsr-rcan-x4"] in url
+        assert url == "https://github.com/Lornatang/realsr/releases/download/v1.0.0/realsr-rcan-x4.pt"
         return io.BytesIO(payload)
 
     monkeypatch.setattr(files, "urlopen", fetch)
@@ -190,4 +190,14 @@ def test_scale_conflict_in_portable_export(sample_config, tmp_path):
     path = Path(tmp_path, "weights.pt")
     save_weights(path, initialize_model(sample_config.model, None))
     with pytest.raises(ValueError, match="scale"):
+        load_model(path, torch.device("cpu"), scale=4)
+
+
+def test_legacy_scale_survives_rename(tmp_path, monkeypatch):
+    """Detect a conflicting scale by legacy file digest even when the name has changed."""
+    path = Path(tmp_path, "renamed.pth.tar")
+    torch.save({"state_dict": {}}, path)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setitem(checkpoint._LEGACY_ARCHIVES, "legacy.pth.tar", (digest, 3))
+    with pytest.raises(ValueError, match="requested scale differ"):
         load_model(path, torch.device("cpu"), scale=4)

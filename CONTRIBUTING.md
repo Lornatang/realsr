@@ -19,7 +19,7 @@ run `python -m pip install --group dev -e ".[train]"`. Run checks with the activ
 
 The default tests use synthetic pairs and small networks with no remote downloads. Tests requiring CUDA
 or distributed backends skip when those devices or backends are unavailable. The optional integration
-suite downloads all three original weight archives and the RealSR V3 test shards, about 970 MB in total
+suite downloads all three v1.0.0 models and the RealSR V3 test shards, about 970 MB in total
 before dataset caching. It checks pretrained outputs against the earlier implementation and reads
 Canon and Nikon pairs at each scale.
 
@@ -28,7 +28,8 @@ REALSR_RELEASE_TESTS=1 uv run --no-sync python -m pytest -q tests/test_release.p
 ```
 
 CI checks lint, formatting, types, CPU tests on Ubuntu and Windows, and an installed wheel outside
-the checkout. The pretrained integration workflow runs on demand.
+the checkout. The pretrained integration workflow runs on demand. Select `compare_pretrained`
+to also run the [300-crop comparison](docs/experiments.md#pretrained-model-comparison).
 
 ## Code organization
 

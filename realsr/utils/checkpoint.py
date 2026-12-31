@@ -29,10 +29,17 @@ import torch.distributed as dist
 from realsr.config import ModelConfig
 from realsr.models.networks import RealSRRCAN
 
-from .files import CHECKSUMS, WEIGHTS, stage_output_file
+from .files import CHECKSUMS, stage_output_file
 
 MODEL_KIND = "realsr.model.v1"
 TRAINING_KIND = "realsr.training.v1"
+
+# Pre-v1 state dictionaries have identical tensor shapes at all three scales.
+_LEGACY_ARCHIVES = {
+    "RealSR_RCAN_x2-RealSR_V3-b8326cb6.pth.tar": ("652b3da377393be0ddfeac79fae36165588ffe1e87ef00bb5072d50ff31fdb0e", 2),
+    "RealSR_RCAN_x3-RealSR_V3-1b181748.pth.tar": ("fdde24401637e0936616858cd55da97ccd081954bf2ec1e998e516dd04eb7a8c", 3),
+    "RealSR_RCAN_x4-RealSR_V3-e52b03e4.pth.tar": ("a1f0f9570cf873e5e763e04096e4e2b5461ebce9566c03d076c6f4335bc520c3", 4),
+}
 
 
 @dataclass
@@ -165,8 +172,10 @@ def load_model(path: str | Path, device: torch.device, *, scale: int | None = No
     """
     path = Path(path)
     with path.open("rb") as handle:
-        if path.name in CHECKSUMS:
-            if hashlib.file_digest(handle, "sha256").hexdigest() != CHECKSUMS[path.name]:
+        legacy = _LEGACY_ARCHIVES.get(path.name)
+        digest = legacy[0] if legacy else CHECKSUMS.get(path.name)
+        if digest is not None:
+            if hashlib.file_digest(handle, "sha256").hexdigest() != digest:
                 raise ValueError(f"SHA-256 mismatch for {path.name}")
             handle.seek(0)
         data = torch.load(handle, map_location="cpu", weights_only=True)
@@ -179,14 +188,11 @@ def load_model(path: str | Path, device: torch.device, *, scale: int | None = No
             config = ModelConfig(**architecture)
             state = data.get("parameters")
         elif "state_dict" in data and "kind" not in data:
-            # The legacy state dictionary has no scale metadata, even for the published archives.
-            digest = CHECKSUMS.get(path.name)
+            # Recognize renamed legacy files by content as well.
             if digest is None:
                 handle.seek(0)
                 digest = hashlib.file_digest(handle, "sha256").hexdigest()
-            matched = next((int(name[-1]) for name, archive in WEIGHTS.items() if CHECKSUMS[archive.name] == digest), None)
-            if matched is None:
-                matched = scale
+            matched = next((factor for sha, factor in _LEGACY_ARCHIVES.values() if sha == digest), scale)
             if matched is None:
                 raise ValueError("Specify --scale for legacy weights without a recognized checksum")
             config = ModelConfig(upscale_factor=matched)

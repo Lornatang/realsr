@@ -32,9 +32,13 @@ pytestmark = pytest.mark.skipif(os.getenv("REALSR_RELEASE_TESTS") != "1", reason
         (4, [0.373203323, 0.454134717, 0.485955684], [0.05407570, 0.88387251, 0.55902445]),
     ],
 )
-def test_original_weights(scale, means, pixel):
-    """Compare against the unmodified f91d0a2 CPU model with the same Google Drive archives."""
+def test_released_weights(scale, means, pixel):
+    """Check each release against the unmodified f91d0a2 CPU model's predictions."""
     path = download_weights(f"realsr-rcan-x{scale}")
+    assert path.name == f"realsr-rcan-x{scale}.pt"
+    payload = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    assert set(payload) == {"kind", "architecture", "parameters"}
+    assert payload["kind"] == "realsr.model.v1" and payload["architecture"]["upscale_factor"] == scale
     model = load_model(path, torch.device("cpu"))
     assert model.upscale_factor == scale and len(model.state_dict()) == 1645
     x = torch.arange(3 * 12 * 16).reshape(1, 3, 12, 16).remainder(251).float() / 250

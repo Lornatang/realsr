@@ -1,6 +1,12 @@
 name: Pretrained weights and data
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      compare_pretrained:
+        description: Compare RealSR-RCAN and the authors' LP-KPN on 300 RealSR V3 center crops
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,3 +26,6 @@ jobs:
       - run: python -m pip install --group uv
       - run: uv sync --locked --no-dev --group test --extra data --extra cpu
       - run: uv run --no-sync python -m pytest -q tests/test_release.py
+      - name: Compare pretrained models on RealSR V3
+        if: inputs.compare_pretrained
+        run: uv run --no-sync --with opencv-python==4.12.0.88 python -m tools.compare_pretrained
