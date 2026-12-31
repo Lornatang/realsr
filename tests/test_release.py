@@ -12,6 +12,8 @@
 # limitations under the License.
 # ==============================================================================
 import os
+from importlib.resources import files
+from urllib.request import urlopen
 
 import pytest
 import torch
@@ -19,9 +21,15 @@ import torch
 from realsr import load_config
 from realsr.data.dataset import PairedImageDataset
 from realsr.utils.checkpoint import load_model
-from realsr.utils.files import download_weights
+from realsr.utils.files import RELEASE_URL, download_weights
 
 pytestmark = pytest.mark.skipif(os.getenv("REALSR_RELEASE_TESTS") != "1", reason="Set REALSR_RELEASE_TESTS=1 to check public weights and data")
+
+
+def test_release_manifest_matches_package():
+    """Verify that the public checksum list matches the one used by the installed CLI."""
+    with urlopen(f"{RELEASE_URL}/SHA256SUMS", timeout=60) as response:
+        assert response.read() == files("realsr").joinpath("SHA256SUMS").read_bytes()
 
 
 @pytest.mark.parametrize(
@@ -33,7 +41,13 @@ pytestmark = pytest.mark.skipif(os.getenv("REALSR_RELEASE_TESTS") != "1", reason
     ],
 )
 def test_released_weights(scale, means, pixel):
-    """Check each release against the unmodified f91d0a2 CPU model's predictions."""
+    """Check each release against the unmodified f91d0a2 CPU model's predictions.
+
+    Args:
+        scale (int): Magnification of the model under test.
+        means (list[float]): Reference output mean for each RGB channel.
+        pixel (list[float]): Reference output at row 4 and column 7.
+    """
     path = download_weights(f"realsr-rcan-x{scale}")
     assert path.name == f"realsr-rcan-x{scale}.pt"
     payload = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
@@ -53,7 +67,11 @@ def test_released_weights(scale, means, pixel):
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
 def test_real_capture_pairs(scale):
-    """Read a sample from the actual pinned shard without running a full benchmark."""
+    """Check the image count and shape of a sample from each camera.
+
+    Args:
+        scale (int): Magnification of the pinned test shard.
+    """
     config = load_config(f"realsr-rcan-x{scale}")
     dataset = PairedImageDataset(config.evaluation.benchmarks[0], scale)
     assert len(dataset) == 100

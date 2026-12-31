@@ -17,6 +17,8 @@ from typing import TypedDict
 import torch
 from torch.nn import functional as F
 
+from realsr.utils.image import rgb_to_y
+
 _SSIM_STRIP_PIXELS = 256 * 1024
 
 
@@ -46,12 +48,6 @@ def _build_gaussian_kernel(device: torch.device) -> torch.Tensor:
     offsets = torch.arange(-5, 6, dtype=torch.float64)
     weights = torch.exp(-offsets.square() / (2 * 1.5**2))
     return (weights / weights.sum()).to(device)
-
-
-def rgb_to_y(rgb: torch.Tensor) -> torch.Tensor:
-    """Convert a normalized NCHW RGB batch to unrounded limited-range BT.601 luminance."""
-    weights = rgb.new_tensor([[65.481], [128.553], [24.966]])
-    return ((rgb.permute(0, 2, 3, 1) @ weights).permute(0, 3, 1, 2) + 16) / 255
 
 
 def compute_psnr_ssim(sr: torch.Tensor, gt: torch.Tensor, border: int, y_only: bool = True) -> tuple[torch.Tensor, torch.Tensor]:

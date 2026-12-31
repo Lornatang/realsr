@@ -11,12 +11,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-"""Compare the released RGB RealSR-RCAN models and the authors' Y-only LP-KPN on V3 crops."""
-
 import argparse
 import csv
 import hashlib
 import re
+from math import isfinite
 from pathlib import Path
 from statistics import fmean
 from urllib.request import urlopen
@@ -26,11 +25,12 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from realsr import load_config
+from realsr.config import SUPPORTED_SCALES, load_config
 from realsr.data.dataset import PairedImageDataset
-from realsr.metrics.quality import compute_psnr_ssim, rgb_to_y
+from realsr.metrics.quality import compute_psnr_ssim
 from realsr.utils.checkpoint import load_model
 from realsr.utils.files import download_weights
+from realsr.utils.image import rgb_to_y
 
 _SOURCE = "https://raw.githubusercontent.com/csjcai/RealSR/f8c724ad8363b6f51c1ccfe8ccd9a08f9c845e7c/Test"
 _DIGESTS = {
@@ -43,15 +43,30 @@ _Weights = dict[str, tuple[torch.Tensor, torch.Tensor]]
 
 
 def get_opts() -> argparse.Namespace:
-    """Parse the optional scale and output directory."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scale", type=int, choices=(2, 3, 4), help="Compare one scale (default: all three)")
-    parser.add_argument("--output", type=Path, default=Path("results/pretrained_comparison"), help="Directory for per-image CSV scores")
+    """Parse comparison settings.
+
+    Returns:
+        argparse.Namespace: Scale, scoring protocol and destination for per-image scores.
+    """
+    parser = argparse.ArgumentParser(description="Compare RealSR-RCAN, LP-KPN and bicubic interpolation on RealSR V3")
+    parser.add_argument("--scale", type=int, choices=SUPPORTED_SCALES, help="Compare one scale (default: all three)")
+    parser.add_argument("--full-image", action="store_true", help="Evaluate entire images instead of center crops")
+    parser.add_argument("--output", type=Path, help="Directory for per-image CSV scores")
     return parser.parse_args()
 
 
 def _fetch(path: str) -> bytes:
-    """Read a pinned file from the authors' quantitative model release."""
+    """Read a pinned file from the authors' quantitative model release.
+
+    Args:
+        path (str): File relative to the upstream Test directory.
+
+    Returns:
+        bytes: The verified graph or weights.
+
+    Raises:
+        ValueError: If the downloaded bytes fail verification.
+    """
     with urlopen(f"{_SOURCE}/{path}", timeout=120) as response:
         data = response.read()
     if hashlib.sha256(data).hexdigest() != _DIGESTS[path]:
@@ -60,7 +75,18 @@ def _fetch(path: str) -> bytes:
 
 
 def _load_lp_kpn(scale: int) -> _Weights:
-    """Use OpenCV 4 only to decode the 43 Caffe convolution layers."""
+    """Read the 43 Caffe convolution layers with OpenCV 4.
+
+    Args:
+        scale (int): Magnification of the quantitative LP-KPN checkpoint.
+
+    Returns:
+        _Weights: Convolution kernels and biases indexed by layer name.
+
+    Raises:
+        RuntimeError: If the OpenCV build lacks the Caffe importer.
+        ValueError: If a file fails checksum verification or the layer count differs.
+    """
     if not hasattr(cv2.dnn, "readNetFromCaffe"):
         raise RuntimeError("The Caffe importer requires OpenCV 4. See docs/experiments.md for the isolated comparison command.")
     # Stock Caffe parsers do not know the authors' custom layer options. Their operations are implemented below.
@@ -78,16 +104,44 @@ def _load_lp_kpn(scale: int) -> _Weights:
 
 
 def _lp_kpn(luma: torch.Tensor, weights: _Weights) -> torch.Tensor:
-    """Apply the authors' Test/LP-KPN.prototxt and custom pyramid, shuffle and pixel convolution layers."""
+    """Apply LP-KPN to luminance on the target grid.
+
+    Args:
+        luma (torch.Tensor): Bicubic luminance of shape (N, 1, H, W) in [0, 1].
+        weights (_Weights): Convolutions from the matching Caffe model.
+
+    Returns:
+        torch.Tensor: Restored luminance in [0, 1] at the input size.
+    """
+    height, width = luma.shape[-2:]
+    if height % 4 or width % 4:
+        luma = F.pad(luma, (0, -width % 4, 0, -height % 4), mode="replicate")
     # MatCaffe receives the MATLAB image in column-major order.
     image = luma.transpose(-2, -1).contiguous()
     taps = image.new_tensor([1, 4, 6, 4, 1])
     kernel = torch.outer(taps, taps)[None, None] / 256
 
     def expand(x: torch.Tensor) -> torch.Tensor:
+        """Interpolate a coarser band with the synthesis filter.
+
+        Args:
+            x (torch.Tensor): Single-channel input at the coarser resolution.
+
+        Returns:
+            torch.Tensor: Filtered band at twice the height and width.
+        """
         return F.conv_transpose2d(x, 4 * kernel, stride=2, padding=2, output_padding=1)
 
     def conv(x: torch.Tensor, name: str) -> torch.Tensor:
+        """Apply a named 3 × 3 convolution with one pixel of zero padding.
+
+        Args:
+            x (torch.Tensor): Input feature maps in NCHW order.
+            name (str): Layer name from the Caffe graph.
+
+        Returns:
+            torch.Tensor: Output features at the same spatial resolution.
+        """
         return F.conv2d(x, *weights[name], padding=1)
 
     half = F.conv2d(image, kernel, stride=2, padding=2)
@@ -99,6 +153,16 @@ def _lp_kpn(luma: torch.Tensor, weights: _Weights) -> torch.Tensor:
     features = skip + conv(features, "conv34")
 
     def filter_band(band: torch.Tensor, branch: str, factor: int) -> torch.Tensor:
+        """Predict and apply a separate filter at each spatial position.
+
+        Args:
+            band (torch.Tensor): Detail or base band to filter.
+            branch (str): Caffe branch A, B or C.
+            factor (int): Pixel shuffle factor relative to the coarsest level.
+
+        Returns:
+            torch.Tensor: Single-channel band filtered by the predicted 5 × 5 kernels.
+        """
         x = F.pixel_shuffle(features, factor) if factor > 1 else features
         x = conv(x, f"conv{branch}35").relu_()
         kernels = conv(conv(x, f"conv{branch}36").relu_(), f"Kernel{branch}")
@@ -107,31 +171,47 @@ def _lp_kpn(luma: torch.Tensor, weights: _Weights) -> torch.Tensor:
     coarse = filter_band(base, "A", 1)
     middle = filter_band(half - expand(base), "B", 2) + expand(coarse)
     fine = filter_band(image - expand(half), "C", 4) + expand(middle)
-    return fine.transpose(-2, -1).clamp(0, 1)
+    return fine.transpose(-2, -1)[..., :height, :width].clamp(0, 1)
 
 
 @torch.inference_mode()
-def compare(scale: int, output: Path) -> None:
-    """Measure each registered pair on a common 144 × 144 area inside a 192 × 192 HR crop."""
+def compare(scale: int, output: Path, *, full_image: bool = False, indices: slice = slice(None)) -> None:
+    """Compare the models on the same registered pairs and write per-image scores.
+
+    Args:
+        scale (int): Magnification of the paired images and models.
+        output (Path): Directory for the CSV file at this scale.
+        full_image (bool, optional): Use the evaluator's border on full frames. The default scores central 144 × 144 regions.
+        indices (slice, optional): Select disjoint image indices for benchmark workers.
+    """
     name = f"realsr-rcan-x{scale}"
     pairs = PairedImageDataset(load_config(name).evaluation.benchmarks[0], scale)
     rcan = load_model(download_weights(name), torch.device("cpu"), scale=scale)
     weights = _load_lp_kpn(scale)
     size = 192 // scale
     rows = []
-    for index in range(len(pairs)):
+    border = scale if full_image else 24
+    for index in range(len(pairs))[indices]:
         pair = pairs[index]
-        top, left = ((side - size) // 2 for side in pair["lr"].shape[1:])
-        if min(top, left) < 0:
-            raise ValueError(f"{pair['name']} is too small for the selected crop")
-        rgb = pair["lr"][None, :, top : top + size, left : left + size].contiguous()
-        hr_top, hr_left = top * scale, left * scale
-        target = rgb_to_y(pair["gt"][None, :, hr_top : hr_top + 192, hr_left : hr_left + 192])
+        rgb, gt = pair["lr"][None], pair["gt"][None]
+        if not full_image:
+            top, left = ((side - size) // 2 for side in rgb.shape[-2:])
+            if min(top, left) < 0:
+                raise ValueError(f"{pair['name']} is too small for the selected crop")
+            rgb = rgb[..., top : top + size, left : left + size].contiguous()
+            hr_top, hr_left = top * scale, left * scale
+            gt = gt[..., hr_top : hr_top + 192, hr_left : hr_left + 192]
+        scores = [float(value) for value in compute_psnr_ssim(rcan(rgb), gt, border)]
         # The released V2 model requires an input already on the HR grid.
         bicubic = F.interpolate(rgb_to_y(rgb), scale_factor=scale, mode="bicubic", align_corners=False, antialias=True).clamp_(0, 1)
-        predictions = (rgb_to_y(rcan(rgb)), _lp_kpn(bicubic, weights), bicubic)
-        scores = [float(value) for pred in predictions for value in compute_psnr_ssim(pred, target, border=24)]
+        target = rgb_to_y(gt)
+        for prediction in (_lp_kpn(bicubic, weights), bicubic):
+            scores.extend(float(value) for value in compute_psnr_ssim(prediction, target, border))
+        if not all(map(isfinite, scores)):
+            raise ValueError(f"Non-finite metrics for {pair['name']}")
         rows.append((pair["name"], *scores))
+        if full_image:
+            print(f"{scale}x {pair['name']} RealSR-RCAN {scores[0]:.4f} / {scores[1]:.6f}", flush=True)
 
     output.mkdir(parents=True, exist_ok=True)
     with Path(output, f"x{scale}.csv").open("w", newline="", encoding="utf-8") as file:
@@ -140,6 +220,8 @@ def compare(scale: int, output: Path) -> None:
         writer.writerows(rows)
     for camera in ("Canon", "Nikon", ""):
         subset = [row for row in rows if row[0].startswith(camera)]
+        if not subset:
+            continue
         print(f"{scale}x {camera or 'All'}, {len(subset)} pairs, mean PSNR (dB) / SSIM")
         for i, label in enumerate(("RealSR-RCAN", "LP-KPN", "Bicubic")):
             psnr, ssim = (fmean(row[j] for row in subset) for j in (2 * i + 1, 2 * i + 2))
@@ -150,9 +232,11 @@ def main() -> None:
     """Run the CPU comparison for the requested scales."""
     opts = get_opts()
     cv2.setNumThreads(1)
-    torch.set_num_threads(1)
-    for scale in (opts.scale,) if opts.scale else (2, 3, 4):
-        compare(scale, opts.output)
+    if not opts.full_image:
+        torch.set_num_threads(1)
+    output = opts.output or Path("results", "full_comparison" if opts.full_image else "pretrained_comparison")
+    for scale in (opts.scale,) if opts.scale else SUPPORTED_SCALES:
+        compare(scale, output, full_image=opts.full_image)
 
 
 if __name__ == "__main__":

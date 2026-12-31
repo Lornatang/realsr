@@ -74,6 +74,21 @@ def test_inference_stripes_match_full_kernel_prediction(monkeypatch):
     torch.testing.assert_close(actual, expected)
 
 
+def test_lp_kpn_identity_filters_preserve_odd_extents():
+    """Check the comparison model's padding, pyramid and channel order with unit impulse kernels."""
+    from tools.compare_pretrained import _lp_kpn
+
+    weights = {f"conv{i}": (torch.zeros(16, 16, 3, 3), torch.zeros(16)) for i in range(1, 35)}
+    for branch, channels in (("A", 16), ("B", 4), ("C", 1)):
+        weights[f"conv{branch}35"] = torch.zeros(4, channels, 3, 3), torch.zeros(4)
+        weights[f"conv{branch}36"] = torch.zeros(4, 4, 3, 3), torch.zeros(4)
+        center = torch.zeros(25)
+        center[12] = 1
+        weights[f"Kernel{branch}"] = torch.zeros(25, 4, 3, 3), center
+    image = torch.rand(1, 1, 19, 26)
+    torch.testing.assert_close(_lp_kpn(image, weights), image)
+
+
 @pytest.mark.parametrize("x", [torch.zeros(1, 3, 2), torch.zeros(1, 1, 1, 1), torch.zeros(1, 3, 0, 4), torch.zeros(1, 3, 4, 4, dtype=torch.uint8)])
 def test_invalid_image(x):
     """Reject invalid RGB model inputs with a single clear error."""

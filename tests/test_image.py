@@ -18,7 +18,17 @@ import numpy as np
 import pytest
 import torch
 
-from realsr.utils.image import bgr_to_tensor, save_image, tensor_to_bgr
+from realsr.utils.image import bgr_to_tensor, rgb_to_y, save_image, tensor_to_bgr
+
+
+def test_rgb_to_y_range_and_layout():
+    """Keep the video-range endpoints and RGB channel order without rounding luminance."""
+    colors = torch.cat((torch.zeros(1, 3), torch.ones(1, 3), torch.eye(3)))[:, :, None, None]
+    expected = torch.tensor([16, 235, 81.481, 144.553, 40.966])[:, None, None, None] / 255
+    torch.testing.assert_close(rgb_to_y(colors), expected, rtol=0, atol=1e-7)
+    for invalid in (colors[0], colors[:, :1], colors.byte()):
+        with pytest.raises(ValueError, match="RGB"):
+            rgb_to_y(invalid)
 
 
 def test_bgr_file_and_array_round_trip(tmp_path):

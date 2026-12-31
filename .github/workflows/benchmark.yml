@@ -1,0 +1,89 @@
+name: Benchmark
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Evaluate RealSR V3 (${{ matrix.scale }}×, shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        scale: [2, 3, 4]
+        shard: [0, 1, 2, 3, 4]
+    env:
+      OMP_NUM_THREADS: "4"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      SCALE: ${{ matrix.scale }}
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --group uv
+      - run: uv sync --locked --no-dev --extra data --extra cpu
+      - name: Score complete images
+        run: |
+          uv run --no-sync --with opencv-python==4.12.0.88 python - <<'PY'
+          import os
+          from pathlib import Path
+
+          import cv2
+
+          from tools.compare_pretrained import compare
+
+          cv2.setNumThreads(1)
+          indices = slice(int(os.environ["SHARD"]), None, 5)
+          compare(int(os.environ["SCALE"]), Path("scores"), full_image=True, indices=indices)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scores-x${{ matrix.scale }}-${{ matrix.shard }}
+          path: scores/*.csv
+          if-no-files-found: error
+
+  combine:
+    name: Combine RealSR V3 results
+    needs: benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: scores-x*
+          path: scores
+      - name: Verify coverage and average per-image scores
+        run: |
+          python - <<'PY'
+          import csv
+          import os
+          from pathlib import Path
+          from statistics import fmean
+
+          table = ["| Scale | Camera | Pairs | RealSR-RCAN | LP-KPN | Bicubic |", "| --- | --- | ---: | ---: | ---: | ---: |"]
+          for scale in (2, 3, 4):
+              rows = []
+              for path in sorted(Path("scores").glob(f"scores-x{scale}-*/x{scale}.csv")):
+                  with path.open(encoding="utf-8") as file:
+                      rows.extend(csv.DictReader(file))
+              assert len(rows) == len({row["image"] for row in rows}) == 100
+              for camera in ("Canon", "Nikon", ""):
+                  selected = [row for row in rows if row["image"].startswith(camera)]
+                  assert len(selected) == (50 if camera else 100)
+                  cells = []
+                  for model in ("rcan", "lp_kpn", "bicubic"):
+                      psnr = fmean(float(row[f"{model}_psnr"]) for row in selected)
+                      ssim = fmean(float(row[f"{model}_ssim"]) for row in selected)
+                      cells.append(f"{psnr:.4f} / {ssim:.6f}")
+                  table.append(f"| {scale}× | {camera or 'All'} | {len(selected)} | " + " | ".join(cells) + " |")
+          summary = "\n".join(table)
+          print(summary)
+          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(summary + "\n", encoding="utf-8")
+          PY

@@ -58,6 +58,24 @@ def tensor_to_bgr(image: torch.Tensor) -> np.ndarray:
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
 
+def rgb_to_y(image: torch.Tensor) -> torch.Tensor:
+    """Convert a batch of RGB images to unrounded BT.601 luminance.
+
+    Args:
+        image (torch.Tensor): Floating-point RGB images of shape (N, 3, H, W) in [0, 1].
+
+    Returns:
+        torch.Tensor: Luminance images of shape (N, 1, H, W) in [16, 235] / 255.
+
+    Raises:
+        ValueError: If the input is not a floating-point NCHW RGB batch.
+    """
+    if image.ndim != 4 or image.size(1) != 3 or not image.is_floating_point():
+        raise ValueError("Expected floating-point RGB images in NCHW layout")
+    weights = image.new_tensor([[65.481], [128.553], [24.966]])
+    return ((image.permute(0, 2, 3, 1) @ weights).permute(0, 3, 1, 2) + 16) / 255
+
+
 def save_image(path: Path, bgr: np.ndarray) -> None:
     """Save an image and report encoder failures.
 
